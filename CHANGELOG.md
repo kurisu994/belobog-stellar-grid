@@ -12,6 +12,7 @@
 ### 优化 (Changed)
 
 - 🔧 支持显式按已有版本标签补发 npm：固定源码提交并保留全部验证门禁，已存在版本会跳过，默认手动检查不触发发布
+- 📝 项目许可证由 MIT OR Apache-2.0 变更为 MIT + NO CLAUDE License (MITNC-1.0)
 
 ---
 

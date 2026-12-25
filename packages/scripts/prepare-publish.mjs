@@ -35,7 +35,12 @@ export function preparePublish(outputDirectory, packagesDirectory = defaultPacka
       throw new Error(`${name} 的 dist 为空，请先构建全部子包`);
     }
     if (!existsSync(path.join(directory, 'README.md'))) throw new Error(`${name} 缺少 README.md`);
-    return { name, directory, manifest };
+    const localLicense = path.join(directory, 'LICENSE');
+    const licensePath = existsSync(localLicense) ? localLicense : path.resolve(source, '..', 'LICENSE');
+    if (!existsSync(licensePath) || !lstatSync(licensePath).isFile()) {
+      throw new Error(`${name} 缺少 LICENSE`);
+    }
+    return { name, directory, manifest, licensePath };
   });
   const version = manifests[0].manifest.version;
   if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version)) {
@@ -55,12 +60,13 @@ export function preparePublish(outputDirectory, packagesDirectory = defaultPacka
   }
 
   mkdirSync(output, { recursive: true });
-  for (const { name, directory, manifest } of manifests) {
+  for (const { name, directory, manifest, licensePath } of manifests) {
     const destination = path.join(output, name);
     mkdirSync(destination);
     writeFileSync(path.join(destination, 'package.json'), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' });
     cpSync(path.join(directory, 'dist'), path.join(destination, 'dist'), { recursive: true, dereference: true, errorOnExist: true, force: false });
     cpSync(path.join(directory, 'README.md'), path.join(destination, 'README.md'), { errorOnExist: true, force: false });
+    cpSync(licensePath, path.join(destination, 'LICENSE'), { errorOnExist: true, force: false });
   }
   return output;
 }

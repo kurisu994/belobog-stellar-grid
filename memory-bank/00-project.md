@@ -14,7 +14,7 @@ description: 项目定位、功能边界、核心用户流与产品约束（开�
 
 - 包名：`belobog-stellar-grid`
 - 版本：`1.1.9`
-- 许可：`MIT OR Apache-2.0`
+- 许可：`MIT + NO CLAUDE License (MITNC-1.0)`
 - 仓库：<https://github.com/kurisu994/belobog-stellar-grid>
 - 产物类型：`cdylib`（wasm）+ `rlib`
 

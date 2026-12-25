@@ -2,12 +2,19 @@
 
 ## 目标与结果
 
-- 发布补丁版 `1.1.10`，并核查 gh-pages 是否需要同步。
-- **GitHub Release、Pages 与 npm 发布全部完成**。公开 registry 已逐一确认主包与六子包的 `1.1.10`，七包 latest 均已同步，实际 tarball 全部可下载且包名 / 版本正确。
+- 将项目许可证由 `MIT OR Apache-2.0` 迁移为 **MIT + NO CLAUDE License (`MITNC-1.0`)**（`SPDX-License-Identifier: LicenseRef-MITNC-1.0`）。
+- 根目录 `LICENSE`、`Cargo.toml`、六个 `packages/*` 子包清单与文档、`packages/scripts/prepare-publish.mjs`、示例页及 `CHANGELOG.md`（`[Unreleased]`）已全部更新并通过本地验证，尚未提交。
+- 前置里程碑：`1.1.10` 的 GitHub Release、Pages 与七个 npm 包发布均已完成。
 
 ## 当前状态
 
-- 发布提交：`7e69cbf`，标签 `v1.1.10`；主库与六个 `packages/*` 子包版本均为 `1.1.10`。
+- **未提交变更（许可证切换）**：
+  - 根目录新增 `MITNC-1.0` 官方文本 `LICENSE`（版权 `2025-2026 Kurisu <makise_kurisuu@outlook.jp>`），删除 `LICENSE_MIT`、`LICENSE_APACHE` 及 `pkg/` 下旧副本。
+  - `Cargo.toml` 改为 `license-file = "LICENSE"`；六个子包 `packages/*/package.json` 改为 `"license": "SEE LICENSE IN LICENSE"`。
+  - `packages/scripts/prepare-publish.mjs` 增加 `LICENSE` 存在校验与复制，确保 `@bsg-export/*` 发布副本均附带 `LICENSE`；`prepare-publish.test.mjs` 补充对应回归断言。
+  - `README.md`、六个子包 `README.md`、`examples/index.html`、`examples/README.md`、`CHANGELOG.md`（`[Unreleased]`）及 `memory-bank/00-project.md` 已同步更新。
+  - 验证通过：`cargo check --locked --all-targets`、`cargo check --locked --lib --target wasm32-unknown-unknown`、`wasm-pack build --target web --out-dir pkg`（`pkg/package.json` 含 `"license": "SEE LICENSE IN LICENSE"` 且 `pkg/LICENSE` 一致）、`node --test packages/scripts/prepare-publish.test.mjs`（30/30 通过）、`rg` 扫描旧许可证引用清零。
+- 最近已发布版本：`7e69cbf`，标签 `v1.1.10`；主库与六个 `packages/*` 子包版本均为 `1.1.10`。
 - GitHub Release：<https://github.com/kurisu994/belobog-stellar-grid/releases/tag/v1.1.10>，已公开、非预发布、标为 Latest，附带 WASM / JS / `.d.ts` 三个产物。
 - Release 收录此前全量审查的预览、导出、资源安全、框架生命周期和示例修复；详见 `CHANGELOG.md` 的 `1.1.10`。
 - README 与 CDN 示例版本同步到 `1.1.10`，README 去掉错误的 `/pkg/` CDN 路径；E2E 从构建产物读取版本，不再写死 CDN 拦截版本。
@@ -43,9 +50,10 @@
 
 ## 当前阻塞与下一步
 
-1. **本次版本发布无剩余阻塞**，七个 npm 包全部可安装，不需要再补发或调整 Token。
-2. 后续已有标签确需补发时使用 `gh workflow run ci.yml --ref main -f release_tag=<版本标签>`；输入留空只检查，不移动标签，不因 npm 处理延迟重复 publish。
-3. 不记录或索要 Secret 值。共识层 `00-project.md` / `14-build-release.md` 等仍是旧版本事实快照，本次未直接改动这些需 PR review 的文件。
+1. **当前无阻塞**：许可证切换改动留在工作区待检视与提交；共识层 `memory-bank/00-project.md` 同步更新了许可字段，提交/PR 时一并 review。
+2. 后续发新版本时，主包（`pkg/`）与六个 `@bsg-export/*` 子包将自动携带 `LICENSE` 与 `"license": "SEE LICENSE IN LICENSE"` 同步到 npm 与 Pages。
+3. 已有标签补发入口：`gh workflow run ci.yml --ref main -f release_tag=<版本标签>`；输入留空只检查，不移动标签。
+4. 不记录或索要 Secret 值。`00-project.md` / `14-build-release.md` 中旧版本号快照待后续统一校对。
 
 ## 未排期事项
 

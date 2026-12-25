@@ -753,7 +753,7 @@ const filename = `${reportType}_${date}.csv`;
 
 ## 📄 许可证
 
-与主项目相同：MIT OR Apache-2.0
+与主项目相同：[MIT + NO CLAUDE License (MITNC-1.0)](../LICENSE)
 
 ---
 

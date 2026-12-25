@@ -90,3 +90,9 @@
 - 用户再次查询后，逐包核验公开 registry：主包与 types/react/vue/svelte/solid/worker 均有 `1.1.10`，latest 全部同步；七份实际 tarball 可下载，包名和版本正确，无本地依赖残留。
 - Vue 于 `07:14:15.469 UTC` 完成 npm 处理，先前 404 已消失；此次发版无剩余阻塞。npm 主包 tarball 内 WASM 哈希再次确认与 Release / Pages 相同。
 
+## 2026-12-25 切换许可证为 MIT + NO CLAUDE License (MITNC-1.0)
+
+- 仓库全部 276 次提交均为 Kurisu，满足重授权条件；根目录替换为 `the-shop/mitnc` 官方 `MITNC-1.0` 文本（`SPDX-License-Identifier: LicenseRef-MITNC-1.0`，版权行 `2025-2026 Kurisu`），并删除 `LICENSE_MIT` 与 `LICENSE_APACHE`。
+- `Cargo.toml` 改为 `license-file = "LICENSE"`（与 `license` 互斥，避免 Cargo SPDX 解析报错）；实测 `wasm-pack 0.14.0` 会自动复制 `pkg/LICENSE` 并在 `pkg/package.json` 生成 `"license": "SEE LICENSE IN LICENSE"`，但不会清理 `pkg/` 下旧的 `LICENSE_MIT` / `LICENSE_APACHE`，必须显式删除以防 npm 默认打包。
+- 六个 `@bsg-export/*` 子包 `package.json` 改为 `"license": "SEE LICENSE IN LICENSE"`；同步更新 `packages/scripts/prepare-publish.mjs` 与 `prepare-publish.test.mjs`，在发布暂存阶段校验并复制根 `LICENSE` 到各子包根目录，避免发布副本缺少所指向的许可文件。
+

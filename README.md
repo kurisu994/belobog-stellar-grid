@@ -10,7 +10,7 @@
     <img src="https://img.shields.io/badge/version-1.1.10-blue.svg" alt="Version" />
     <img src="https://img.shields.io/badge/rust-edition%202024-orange.svg" alt="Rust Edition" />
     <img src="https://img.shields.io/badge/test_coverage-100%25-brightgreen.svg" alt="Test Coverage" />
-    <img src="https://img.shields.io/badge/license-MIT%2FApache--2.0-green.svg" alt="License" />
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg" alt="License: MITNC-1.0" /></a>
     <a href="https://github.com/kurisu994/belobog-stellar-grid"><img src="https://img.shields.io/badge/github-belobog--stellar--grid-181717.svg?logo=github" alt="GitHub" /></a>
   </p>
 
@@ -679,10 +679,7 @@ belobog-stellar-grid/
 
 ## 📄 许可证
 
-本项目采用双重许可证：
-
-- **[MIT License](LICENSE_MIT)** - 简单宽松
-- **[Apache License 2.0](LICENSE_APACHE)** - 更多法律保护
+本项目采用 **[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)** 许可证（`SPDX-License-Identifier: LicenseRef-MITNC-1.0`）：对除 Anthropic, PBC 及其关联方、爬虫与模型训练/评估流水线以外的所有人与组织授予 MIT 风格的宽松许可，详见 [LICENSE](LICENSE)。
 
 ---
 

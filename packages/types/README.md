@@ -58,4 +58,4 @@ const options: ExportDataOptions = {
 
 ## 许可证
 
-MIT OR Apache-2.0
+[MIT + NO CLAUDE License (MITNC-1.0)](https://github.com/kurisu994/belobog-stellar-grid/blob/main/LICENSE)

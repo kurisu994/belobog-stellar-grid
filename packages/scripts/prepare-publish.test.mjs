@@ -14,6 +14,7 @@ function fixture(run) {
   const root = mkdtempSync(path.join(tmpdir(), 'bsg-publish-'));
   const source = path.join(root, 'packages');
   try {
+    writeFileSync(path.join(root, 'LICENSE'), readFileSync(path.join(packages, '..', 'LICENSE')));
     for (const name of names) {
       const directory = path.join(source, name);
       mkdirSync(path.join(directory, 'dist'), { recursive: true });
@@ -48,6 +49,8 @@ test('发布副本: 六包内容与版本完整，types 转 registry 范围，�
     if (name !== 'types') assert.equal(manifest.dependencies['@bsg-export/types'], `^${version}`);
     assert.ok(existsSync(path.join(directory, 'dist/index.js')));
     assert.equal(readFileSync(path.join(directory, 'README.md'), 'utf8'), `# ${name}\n`);
+    assert.equal(manifest.license, 'SEE LICENSE IN LICENSE');
+    assert.equal(readFileSync(path.join(directory, 'LICENSE'), 'utf8'), readFileSync(path.join(packages, '..', 'LICENSE'), 'utf8'));
     assert.equal(existsSync(path.join(directory, 'pnpm-lock.yaml')), false);
     assert.doesNotMatch(JSON.stringify(manifest), /file:|link:|workspace:/);
   }
@@ -98,5 +101,11 @@ test('发布副本: 缺失产物与空产物均明确报错，不生成部分输
   assert.equal(existsSync(output), false);
   mkdirSync(dist);
   assert.throws(() => preparePublish(output, source), /dist 为空/);
+  assert.equal(existsSync(output), false);
+}));
+
+test('发布副本: 缺少 LICENSE 时明确报错，不生成部分输出', () => fixture(({ root, source, output }) => {
+  rmSync(path.join(root, 'LICENSE'));
+  assert.throws(() => preparePublish(output, source), /缺少 LICENSE/);
   assert.equal(existsSync(output), false);
 }));
