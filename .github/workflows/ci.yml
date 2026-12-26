@@ -208,9 +208,10 @@ jobs:
           retention-days: 30
 
   # 使用实际示例页和下载文件内容作为发布门禁
+  # Playwright 1.58 暂不支持 ubuntu-26.04，固定使用 ubuntu-24.04 运行 Chromium E2E
   browser-test:
     name: 浏览器测试
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [resolve-release, build-wasm]
     steps:
       - uses: actions/checkout@v4
