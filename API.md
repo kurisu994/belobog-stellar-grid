@@ -118,6 +118,8 @@ pub fn export_tables_xlsx(
     filename: Option<String>,
     progress_callback: Option<js_sys::Function>,
     strict_progress_callback: Option<bool>,
+    header_style: Option<JsValue>,
+    cell_style: Option<JsValue>,
 ) -> Result<(), JsValue>
 ```
 
@@ -127,6 +129,8 @@ pub fn export_tables_xlsx(
 - `filename`: 导出文件名（可选）。
 - `progress_callback`: 进度回调函数（可选）。
 - `strict_progress_callback`: 是否启用严格进度回调模式（可选）。默认为 `false`。
+- `header_style`: 全局表头样式（可选）。参见 [样式配置](#样式配置)。
+- `cell_style`: 全局数据单元格样式（可选）。参见 [样式配置](#样式配置)。
 
 **示例**
 
@@ -164,17 +168,17 @@ pub async fn export_table_to_csv_batch(
 **参数**
 
 - `table_id`: 表格 ID。
-- `tbody_id`: 外部 tbody 元素 ID（可选）。用于虚拟滚动等场景，指定包含实际数据行的 tbody。会在运行时验证该 tbody 是否属于目标 table 内部。
-- `filename`: 文件名（可选）。
-- `batch_size`: 每批处理行数（可选，默认 1000）。
+- `tbody_id`: 外部 tbody 元素 ID（可选）。用于分离表头与数据场景，**该元素不得位于 `table_id` 所指表格内部**（运行时会校验拦截），无外置 tbody 时传 `undefined`。
+- `filename`: 文件名（可选，默认 `"table_export.csv"`）。
+- `batch_size`: 每批处理行数（可选，默认 `1000`）。
 - `exclude_hidden`: 是否排除隐藏行列（可选，默认 `false`）。
 - `progress_callback`: 进度回调。
 - `with_bom`: CSV 导出时是否添加 UTF-8 BOM（可选，默认 `false`）。
-- `strict_progress_callback`: 是否启用严格进度回调模式（可选）。默认为 `false`。
+- `strict_progress_callback`: 是否启用严格进度回调模式（可选，默认 `false`）。
 
 **返回值**
 
-- `Promise`: 导出完成时 resolve。
+- `Promise<void>`: 导出完成时 resolve。
 
 ---
 
@@ -191,18 +195,22 @@ pub async fn export_table_to_xlsx_batch(
     exclude_hidden: Option<bool>,
     progress_callback: Option<js_sys::Function>,
     strict_progress_callback: Option<bool>,
+    header_style: Option<JsValue>,
+    cell_style: Option<JsValue>,
 ) -> Result<JsValue, JsValue>
 ```
 
 **参数**
 
 - `table_id`: 表格 ID。
-- `tbody_id`: 外部 tbody 元素 ID（可选）。同 `export_table_to_csv_batch`。
-- `filename`: 文件名（可选）。
-- `batch_size`: 每批处理行数（可选，默认 1000）。
+- `tbody_id`: 外部 tbody 元素 ID（可选）。同 `export_table_to_csv_batch`，不得位于目标表格内部。
+- `filename`: 文件名（可选，默认 `"table_export.xlsx"`）。
+- `batch_size`: 每批处理行数（可选，默认 `1000`）。
 - `exclude_hidden`: 是否排除隐藏行列（可选，默认 `false`）。
 - `progress_callback`: 进度回调。
-- `strict_progress_callback`: 是否启用严格进度回调模式（可选）。默认为 `false`。
+- `strict_progress_callback`: 是否启用严格进度回调模式（可选，默认 `false`）。
+- `header_style`: 全局表头样式（可选）。参见 [样式配置](#样式配置)。
+- `cell_style`: 全局数据单元格样式（可选）。参见 [样式配置](#样式配置)。
 
 ---
 
@@ -217,16 +225,107 @@ pub async fn export_tables_to_xlsx_batch(
     batch_size: Option<u32>,
     progress_callback: Option<js_sys::Function>,
     strict_progress_callback: Option<bool>,
+    header_style: Option<JsValue>,
+    cell_style: Option<JsValue>,
 ) -> Result<JsValue, JsValue>
 ```
 
 **参数**
 
-- `sheets`: 配置数组。每个元素包含 `{ tableId: string, sheetName?: string, excludeHidden?: boolean, tbodyId?: string }`。
-- `filename`: 导出文件名（可选）。
-- `batch_size`: 每批处理行数（可选，默认 1000）。
+- `sheets`: `BatchSheetConfig[]` 配置数组。每个元素包含：
+  - `tableId: string`（必填）：表格元素 ID
+  - `tbodyId?: string`（可选）：独立外置 `<tbody>` 元素 ID（不得位于 `tableId` 表格内部，内部 `<tbody>` 会自动提取无需指定）
+  - `sheetName?: string`（可选）：工作表名称，默认为 `Sheet1`、`Sheet2`...
+  - `excludeHidden?: boolean`（可选）：是否排除隐藏行列，默认 `false`
+- `filename`: 导出文件名（可选，默认 `"table_export.xlsx"`）。
+- `batch_size`: 每批处理行数（可选，默认 `1000`）。
 - `progress_callback`: 进度回调函数（可选）。
-- `strict_progress_callback`: 是否启用严格进度回调模式（可选）。默认为 `false`。
+- `strict_progress_callback`: 是否启用严格进度回调模式（可选，默认 `false`）。
+- `header_style`: 全局表头样式（可选）。参见 [样式配置](#样式配置)。
+- `cell_style`: 全局数据单元格样式（可选）。参见 [样式配置](#样式配置)。
+
+---
+
+### `generate_data_bytes`
+
+与 `export_data` 功能相同，但不创建 Blob 和下载链接，直接返回文件字节（`Uint8Array`）。专为 Web Worker 场景设计。
+
+```rust
+pub fn generate_data_bytes(
+    data: JsValue,
+    options: Option<JsValue>,
+) -> Result<js_sys::Uint8Array, JsValue>
+```
+
+**参数**
+
+- 同 `export_data`（包含 `columns`、`format`、`withBom`、`freezeRows`、`freezeCols`、`headerStyle`、`cellStyle` 等配置）。
+
+**返回值**
+
+- `Uint8Array`: 生成的 CSV 或 XLSX 文件字节。
+
+**示例**
+
+```javascript
+// 在 Web Worker 中：
+import init, { generate_data_bytes, ExportFormat } from "belobog-stellar-grid";
+await init();
+
+const bytes = generate_data_bytes(data, {
+  columns: [{ title: "姓名", key: "name" }],
+  format: ExportFormat.Xlsx,
+});
+const buffer =
+  bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+    ? bytes.buffer
+    : bytes.slice().buffer;
+self.postMessage({ bytes: buffer }, [buffer]);
+```
+
+---
+
+### `export_data_streaming`
+
+异步流式导出 JavaScript 数据为 CSV 文件。按 `chunkSize` 行分块异步提取与编码 CSV，每块转为 `Uint8Array` 后释放当前分块编码缓冲，并在块间让出主线程以保持页面响应。
+
+```rust
+pub async fn export_data_streaming(
+    data: JsValue,
+    options: Option<JsValue>,
+) -> Result<JsValue, JsValue>
+```
+
+**参数**
+
+- `data`: JS 数组（二维数组或对象数组）。
+- `options`: 配置对象（可选，继承 `ExportDataOptions`），额外支持：
+  - `chunkSize`: `number`（可选，默认 `5000`，最小 `1`）— 每个分块处理的行数。
+  - `filename`: 导出文件名（可选，默认 `"streaming_export.csv"`）。
+
+**返回值**
+
+- `Promise<void>`: 导出完成时 resolve。
+
+**XLSX 限制**：当 `format = ExportFormat.Xlsx` 时，受底层写入库限制会自动回退到 `export_data` 同步逻辑。
+
+**示例**
+
+```javascript
+import init, { export_data_streaming, ExportFormat } from "belobog-stellar-grid";
+await init();
+
+await export_data_streaming(largeData, {
+  columns: [
+    { title: "姓名", key: "name" },
+    { title: "年龄", key: "age" },
+  ],
+  filename: "大数据.csv",
+  format: ExportFormat.Csv,
+  chunkSize: 10000,
+  progressCallback: (p) => console.log(`${Math.round(p)}%`),
+});
+```
 
 ---
 
@@ -300,17 +399,20 @@ import init, { parseExcelToJson } from "belobog-stellar-grid";
 await init();
 
 const data = new Uint8Array(await file.arrayBuffer());
-const workbook = parseExcelToJson(data, { sheetIndex: 0, trimEmpty: true });
+const workbook = parseExcelToJson(data, { sheetIndex: 0, maxRows: 1000, trimEmpty: true });
+const sheet = workbook.sheets[workbook.activeSheet];
 
-// 遍历行和单元格
-workbook.sheets[0].rows.forEach((row) => {
+// 遍历行和单元格（被合并区域占用的单元格为 null）
+sheet.rows.forEach((row) => {
   row.cells.forEach((cell) => {
-    console.log(cell.value, cell.style);
+    if (cell) {
+      console.log(cell.value, cell.style);
+    }
   });
 });
 
-// 处理合并单元格
-workbook.sheets[0].merges.forEach((merge) => {
+// 处理合并单元格（0-based 紧凑可见网格坐标）
+sheet.mergedCells.forEach((merge) => {
   console.log(`合并区域: ${merge.startRow},${merge.startCol} → ${merge.endRow},${merge.endCol}`);
 });
 ```
@@ -358,20 +460,22 @@ sheets.forEach((sheet, index) => {
 
 | 属性 | 类型 | 默认值 | 说明 |
 |------|------|--------|------|
-| `sheetIndex` | `number` | `0` | 要预览的工作表索引（从 0 开始） |
-| `maxRows` | `number` | 无限制 | 最大渲染行数，超出部分截断 |
-| `maxCols` | `number` | 无限制 | 最大渲染列数，超出部分截断 |
-| `trimEmpty` | `boolean` | `false` | 是否裁剪尾部空白行和列 |
+| `sheetIndex` | `number` | 未指定（自动选择首个可见表） | 要预览的工作表索引（原始工作簿 0-based 索引；优先级低于 `sheetName`） |
+| `sheetName` | `string` | 未指定 | 按工作表名称指定要预览的表（优先于 `sheetIndex`） |
+| `maxRows` | `number` | `100000`（上限 `<= 100000`） | 最大渲染可见行数（最小 `1`，超出 100,000 自动钳制为 `100000`） |
+| `maxCols` | `number` | `16384`（上限 `<= 16384`） | 最大渲染可见列数（最小 `1`，超出 16,384 自动钳制为 `16384`） |
+| `includeStyles` | `boolean` | `true` | 是否解析并输出内联 CSS 样式 |
+| `trimEmpty` | `boolean` | `true` | 是否裁剪尾部空白行和列 |
 | `skipHidden` | `boolean` | `true` | 是否跳过隐藏的工作表 |
 
 解析前会做资源预检，超限直接返回错误，不会先分配整张稠密表：
 
 - 原始文件不超过 50 MiB。
 - `.xlsx` 单个压缩项解压不超过 50 MiB，全部项合计不超过 100 MiB，条目不超过 10000。
-- 每个工作表真实非空单元格的外接矩形不超过 1,000,000 格。只有样式、没有值的单元格不计入；共享字符串 `uniqueCount` 不超过 1,000,000。
-- `maxRows` / `maxCols` 只截断最终渲染结果，不能代替上述预检。
+- 目标工作表真实非空单元格的外接矩形不超过 1,000,000 格。只有样式、没有值的单元格不计入；共享字符串 `uniqueCount` 及实际 `<si>` 项数不超过 1,000,000。
+- `maxRows` / `maxCols` 按扣除隐藏行列后的可见行列计数并截断最终渲染结果，不能代替上述预检。
 
-`.xls`、`.ods`、`.xlsb` 由底层库在打开时整体解码，目前只能限制原始文件大小，不能按单元格坐标提前拦截稀疏表。
+`.xls`、`.ods`、`.xlsb` 由底层库在打开时整体解码，目前只能限制原始文件大小（ODS 会额外流式预检 `content.xml` 重复行列展开上限），不能像 `.xlsx` 一样按单元格坐标提前拦截稀疏表。
 
 #### `ParsedWorkbook`
 
@@ -380,40 +484,31 @@ sheets.forEach((sheet, index) => {
 ```typescript
 interface ParsedWorkbook {
   sheets: ParsedSheet[];
+  activeSheet: number;            // 活动工作表索引（0-based）
 }
 
 interface ParsedSheet {
-  name: string;           // 工作表名称
-  rows: ParsedRow[];      // 行数据
-  merges: MergeRange[];   // 合并单元格区域
-  rowCount: number;       // 总行数
-  colCount: number;       // 总列数
+  name: string;                   // 工作表名称
+  rows: ParsedRow[];              // 行数据
+  colWidths: number[];            // 列宽数组（像素）
+  mergedCells: MergeRegion[];     // 合并单元格区域（0-based 紧凑可见网格坐标）
+  truncated?: boolean;            // 是否因 maxRows / maxCols 被截断
+  isXls?: boolean;                // 是否为非 XLSX 格式（如 .xls/.ods/.xlsb，样式较少需补充默认样式）
 }
 
 interface ParsedRow {
-  cells: ParsedCell[];
+  height?: number;                // 行高（像素）
+  cells: (ParsedCell | null)[];   // 单元格数组（null 表示被合并区域占用）
 }
 
 interface ParsedCell {
-  value: string;          // 单元格文本值
-  style?: CellStyleInfo;  // 样式信息（字体、颜色、边框等）
-  rowSpan?: number;       // 行合并数
-  colSpan?: number;       // 列合并数
+  value: string;                  // 单元格显示文本
+  style?: string;                 // 内联 CSS 样式字符串（includeStyles=true 时输出）
+  colSpan?: number;               // 列合并跨度
+  rowSpan?: number;               // 行合并跨度
 }
 
-interface CellStyleInfo {
-  fontName?: string;
-  fontSize?: number;
-  bold?: boolean;
-  italic?: boolean;
-  fontColor?: string;
-  backgroundColor?: string;
-  align?: string;
-  verticalAlign?: string;
-  border?: BorderInfo;
-}
-
-interface MergeRange {
+interface MergeRegion {
   startRow: number;
   startCol: number;
   endRow: number;
@@ -473,7 +568,7 @@ XLSX 导出支持三级样式体系：**全局样式 → 列级样式 → 单元
 | `align` | `string` | 水平对齐：`"left"` / `"center"` / `"right"` |
 | `verticalAlign` | `string` | 垂直对齐：`"top"` / `"center"` / `"bottom"` |
 | `border` | `boolean \| object` | `true` 为四边细线；或 `{ top, bottom, left, right }` 分别指定 |
-| `numberFormat` | `string` | 数字格式（如 `"#,##0.00"`、`"yyyy-mm-dd"`） |
+| `numberFormat` | `string` | 数字格式元数据字符串（注意：为防范 Excel 公式注入，XLSX 单元格统一通过纯文本 `write_string` 写入，数字格式不会将文本格转为数值千分位显示） |
 | `textWrap` | `boolean` | 自动换行 |
 
 **边框线条类型**：`"thin"` / `"medium"` / `"thick"` / `"dashed"` / `"dotted"` / `"double"`
@@ -569,10 +664,10 @@ export_table(
 
 严格 TypeScript 类型定义（零运行时），替代 wasm-bindgen 自动生成的 `any` 类型。
 
-**核心接口**：`Column`、`ExportDataOptions`、`SheetConfig`、`BatchSheetConfig`、`MergeCellValue`、`ProgressCallback`
+**核心接口**：`Column`、`CellStyle`、`BorderSides`、`BorderLineStyle`、`ExportDataOptions`、`ExportStreamingOptions`、`SheetConfig`、`BatchSheetConfig`、`MergeCellValue`、`ProgressCallback`、`PreviewOptions`、`ParsedWorkbook`、`ParsedSheet`、`ParsedRow`、`ParsedCell`、`MergeRegion`、`SheetInfo`
 
 ```typescript
-import type { Column, ExportDataOptions } from "@bsg-export/types";
+import type { Column, ExportDataOptions, ParsedWorkbook } from "@bsg-export/types";
 import { ExportFormat } from "@bsg-export/types";
 ```
 
@@ -580,7 +675,7 @@ import { ExportFormat } from "@bsg-export/types";
 
 ### `@bsg-export/react`
 
-React 封装，提供 Hook 和组件。
+React 封装，提供导出 Hook、Worker Hook、Excel 预览 Hook 与开箱即用组件。
 
 #### `useExporter(wasmUrl?)`
 
@@ -590,7 +685,7 @@ React 封装，提供 Hook 和组件。
 import { useExporter, ExportFormat } from "@bsg-export/react";
 
 function App() {
-  const { initialized, loading, progress, error, exportTable, exportData } =
+  const { initialized, loading, progress, error, exportTable, exportData, exportDataStreaming } =
     useExporter();
 
   return (
@@ -617,11 +712,12 @@ function App() {
 - `progress: number` — 导出进度 (0-100)
 - `error: Error | null` — 错误信息
 - `exportTable(options)` — DOM 表格导出
-- `exportData(options)` — 纯数据导出
+- `exportData(data, options?)` — 纯数据导出
+- `exportDataStreaming(data, options?)` — 流式 CSV 导出（异步分块）
 - `exportTablesXlsx(options)` — 多 Sheet 导出
-- `exportTableToCsvBatch(options)` — CSV 分批导出
-- `exportTableToXlsxBatch(options)` — XLSX 分批导出
-- `exportTablesToXlsxBatch(options)` — 多 Sheet 分批导出
+- `exportCsvBatch(options)` — CSV 分批导出
+- `exportXlsxBatch(options)` — XLSX 分批导出
+- `exportTablesBatch(options)` — 多 Sheet 分批导出
 
 #### `useWorkerExporter(createWorker)`
 
@@ -649,18 +745,36 @@ function App() {
 }
 ```
 
-**参数**：`createWorker: () => Worker` — Worker 工厂函数，支持 Vite / Webpack 5 等槑建工具。
+**参数**：`createWorker: () => Worker` — Worker 工厂函数，支持 Vite / Webpack 5 等构建工具。
 
 **返回值**：
 
 - `initialized / loading / progress / error` — 状态
-- `exportData(data, options?)` — Worker 中生成并触发下载
-- `generateBytes(data, options?)` — 仅生成字节
+- `exportData(data, options?, workerOptions?)` — Worker 中生成并触发下载
+- `generateBytes(data, options?, workerOptions?)` — 仅生成字节
 - `terminate()` — 销毁 Worker
+
+#### `useExcelPreview(config)` 与 `<ExcelPreview>`
+
+管理 Excel 文件解析（`loadFile` / `loadData` / `loadUrl`）、工作表切换（`switchSheet`）、JSON 数据获取（`getJsonData`）与重置（`reset`），配套 `<ExcelPreview>` 组件渲染 HTML 表格与 Sheet 标签栏。
+
+```tsx
+import { useExcelPreview, ExcelPreview } from "@bsg-export/react";
+import init, { parseExcelToHtml, parseExcelToJson, getExcelSheetList } from "belobog-stellar-grid";
+
+const preview = useExcelPreview({
+  init: () => init().then(() => undefined),
+  parseExcelToHtml,
+  parseExcelToJson,
+  getExcelSheetList,
+});
+
+<ExcelPreview state={preview} onSheetChange={preview.switchSheet} maxHeight="500px" />;
+```
 
 #### `<ExportButton>`
 
-开箱即用的导出按钮，自动管理初始化和状态。
+开箱即用的导出按钮，自动管理初始化和状态（默认 `type="button"`，支持 `headerStyle` / `cellStyle` / `strictProgressCallback`）。
 
 ```tsx
 import { ExportButton, ExportFormat } from "@bsg-export/react";
@@ -682,7 +796,7 @@ Vue 3 封装，提供 Composable 和组件。
 
 #### `useExporter(wasmUrl?)`
 
-功能同 React 版本，使用 Vue 3 的 `ref` 响应式状态。
+功能同 React 版本（含 `exportTable`、`exportData`、`exportDataStreaming`、`exportTablesXlsx`、`exportCsvBatch`、`exportXlsxBatch`、`exportTablesBatch`），使用 Vue 3 的 `ref` 响应式状态。
 
 ```vue
 <script setup>
@@ -725,9 +839,31 @@ const { initialized, loading, progress, exportData } = useWorkerExporter(
 </template>
 ```
 
+#### `useExcelPreview(config)` 与 `<ExcelPreview>`
+
+Vue 3 响应式 Excel 预览 Composable（`loading` / `error` / `html` / `data` / `sheets` / `activeSheet` 与 `loadFile` / `loadData` / `loadUrl` / `switchSheet` / `getJsonData` / `reset`），配套 `<ExcelPreview>` 组件（支持传 `:state="preview"` 或扁平 props，监听 `@sheet-change`）。
+
+```vue
+<script setup>
+import { useExcelPreview, ExcelPreview } from "@bsg-export/vue";
+import init, { parseExcelToHtml, parseExcelToJson, getExcelSheetList } from "belobog-stellar-grid";
+
+const preview = useExcelPreview({
+  init: () => init().then(() => undefined),
+  parseExcelToHtml,
+  parseExcelToJson,
+  getExcelSheetList,
+});
+</script>
+
+<template>
+  <ExcelPreview :state="preview" @sheet-change="preview.switchSheet" />
+</template>
+```
+
 #### `<ExportButton>`
 
-Vue 组件，支持插槽和事件。
+Vue 组件，支持插槽、样式属性与事件（`success` / `error` / `progress`）。
 
 ```vue
 <script setup>
@@ -747,81 +883,131 @@ import { ExportButton, ExportFormat } from "@bsg-export/vue";
 
 ---
 
+### `@bsg-export/svelte`
+
+Svelte 封装（兼容 Svelte 4 / Svelte 5，具备 SSR 守卫），提供 Store 工厂函数与组件。
+
+#### `createExporter(wasmUrl?)`
+
+返回基于 Svelte `Readable` store 的状态（`initialized` / `loading` / `progress` / `error`）与导出方法（`exportTable`、`exportData`、`exportDataStreaming`、`exportTablesXlsx`、`exportCsvBatch`、`exportXlsxBatch`、`exportTablesBatch`、`destroy`）。
+
+```svelte
+<script>
+import { createExporter, ExportFormat } from "@bsg-export/svelte";
+
+const { initialized, loading, progress, exportTable } = createExporter();
+</script>
+
+<button
+  disabled={!$initialized || $loading}
+  on:click={() => exportTable({ tableId: "my-table", format: ExportFormat.Xlsx })}
+>
+  {$loading ? `导出中 ${Math.round($progress)}%` : "导出 Excel"}
+</button>
+```
+
+#### `createWorkerExporter(createWorker)`
+
+基于 Svelte store 的 Worker 线程导出封装（`initialized` / `loading` / `progress` / `error`、`exportData`、`generateBytes`、`terminate`）。
+
+#### `createExcelPreview(config)` 与 `<ExcelPreview>`
+
+基于 Svelte store 的 Excel 预览封装（`loading` / `error` / `html` / `data` / `sheets` / `activeSheet` 与 `loadFile` / `loadData` / `loadUrl` / `switchSheet` / `getJsonData` / `reset`），组件支持从主入口或 `@bsg-export/svelte/ExcelPreview.svelte` / `@bsg-export/svelte/ExportButton.svelte` 导入。
+
+```svelte
+<script>
+import { createExcelPreview } from "@bsg-export/svelte";
+import ExcelPreview from "@bsg-export/svelte/ExcelPreview.svelte";
+import init, { parseExcelToHtml, parseExcelToJson, getExcelSheetList } from "belobog-stellar-grid";
+
+const preview = createExcelPreview({
+  init: () => init().then(() => undefined),
+  parseExcelToHtml,
+  parseExcelToJson,
+  getExcelSheetList,
+});
+const { loading, error, html, sheets, activeSheet } = preview;
+</script>
+
+<ExcelPreview
+  loading={$loading}
+  error={$error}
+  html={$html}
+  sheets={$sheets}
+  activeSheet={$activeSheet}
+  on:sheetChange={(e) => preview.switchSheet(e.detail)}
+/>
+```
+
+#### `<ExportButton>`
+
+开箱即用的 Svelte 导出按钮组件（默认 `type="button"`，继承原生按钮属性）。
+
+---
+
+### `@bsg-export/solid`
+
+Solid.js 封装，提供 Signal Primitive 与组件。
+
+#### `createExporter(wasmUrl?)`
+
+返回基于 Solid.js `Accessor` 信号的状态（`initialized()` / `loading()` / `progress()` / `error()`）与导出方法（`exportTable`、`exportData`、`exportDataStreaming`、`exportTablesXlsx`、`exportCsvBatch`、`exportXlsxBatch`、`exportTablesBatch`）。
+
+```tsx
+import { createExporter, ExportFormat } from "@bsg-export/solid";
+
+function App() {
+  const { initialized, loading, progress, exportTable } = createExporter();
+
+  return (
+    <button
+      disabled={!initialized() || loading()}
+      onClick={() => exportTable({ tableId: "my-table", format: ExportFormat.Xlsx })}
+    >
+      {loading() ? `导出中 ${Math.round(progress())}%` : "导出 Excel"}
+    </button>
+  );
+}
+```
+
+#### `createWorkerExporter(createWorker)`
+
+基于 Solid.js Signal 的 Worker 线程导出 Primitive（`initialized()` / `loading()` / `progress()` / `error()`、`exportData`、`generateBytes`、`terminate`）。
+
+#### `createExcelPreview(config)` 与 `<ExcelPreview>`
+
+基于 Solid.js Signal 的 Excel 预览 Primitive（`loading()` / `error()` / `html()` / `data()` / `sheets()` / `activeSheet()` 与 `loadFile` / `loadData` / `loadUrl` / `switchSheet` / `getJsonData` / `reset`），配套 `<ExcelPreview>` 组件。
+
+```tsx
+import { createExcelPreview, ExcelPreview } from "@bsg-export/solid";
+import init, { parseExcelToHtml, parseExcelToJson, getExcelSheetList } from "belobog-stellar-grid";
+
+const preview = createExcelPreview({
+  init: () => init().then(() => undefined),
+  parseExcelToHtml,
+  parseExcelToJson,
+  getExcelSheetList,
+});
+
+<ExcelPreview
+  loading={preview.loading()}
+  error={preview.error()}
+  html={preview.html()}
+  sheets={preview.sheets()}
+  activeSheet={preview.activeSheet()}
+  onSheetChange={(idx) => preview.switchSheet(idx)}
+/>;
+```
+
+#### `<ExportButton>`
+
+开箱即用的 Solid.js 导出按钮组件（默认 `type="button"`，支持 `headerStyle` / `cellStyle` / `strictProgressCallback`）。
+
+---
+
 ### `@bsg-export/worker`
 
-Web Worker 导出封装，将 CPU 密集的文件生成移至 Worker 线程，彻底避免主线程阻塞。
-
-#### `export_data_streaming(data, options?)` ⚡ 流式导出
-
-异步流式导出 JavaScript 数据为 CSV 文件。采用分块写入策略降低内存峰值。
-
-```rust
-pub async fn export_data_streaming(
-    data: JsValue,
-    options: Option<JsValue>,
-) -> Result<JsValue, JsValue>
-```
-
-**参数**：
-
-| 参数      | 类型       | 必需 | 描述                               |
-| --------- | ---------- | ---- | ---------------------------------- |
-| `data`    | `JsValue`  | ✅   | JS 数组（二维数组或对象数组）      |
-| `options` | `JsValue?` | ❌   | 配置对象（继承 ExportDataOptions） |
-
-**options 额外字段**：
-
-| 字段        | 类型     | 默认值 | 描述           |
-| ----------- | -------- | ------ | -------------- |
-| `chunkSize` | `number` | `5000` | 每个分块的行数 |
-
-其他字段同 `export_data` 的 `options`。
-
-**返回值**：`Promise<void>`
-
-**XLSX 限制**：当 `format=ExportFormat.Xlsx` 时，自动回退到 `export_data` 同步逻辑。
-
-**示例**：
-
-```javascript
-import init, {
-  export_data_streaming,
-  ExportFormat,
-} from "./pkg/belobog_stellar_grid.js";
-await init();
-
-// 流式 CSV 导出（10 万行，每块 1 万行）
-await export_data_streaming(largeData, {
-  columns: [
-    { title: "姓名", key: "name" },
-    { title: "年龄", key: "age" },
-  ],
-  filename: "大数据.csv",
-  chunkSize: 10000,
-  progressCallback: (p) => console.log(`${Math.round(p)}%`),
-});
-```
-
----
-
-#### `generate_data_bytes(data, options?)`
-
-WASM 底层函数。与 `export_data` 功能相同，但不创建 Blob 和下载链接，直接返回文件字节（`Uint8Array`）。
-
-```rust
-pub fn generate_data_bytes(
-    data: JsValue,
-    options: Option<JsValue>,
-) -> Result<js_sys::Uint8Array, JsValue>
-```
-
-**参数**：同 `export_data`（包含 `freezeRows` / `freezeCols` 冻结窗格配置）。
-
-**返回值**：`Uint8Array` — 生成的 CSV 或 XLSX 文件字节。
-
-**使用场景**：在 Web Worker 中调用，通过 `postMessage` + Transferable 将字节传回主线程触发下载。
-
----
+Web Worker 导出封装，将 CPU 密集的文件生成移至 Worker 线程，彻底避免主线程阻塞，并在主线程执行完整的下载文件名安全校验与 Blob 下载。
 
 #### `ExportWorker` 类
 
@@ -842,7 +1028,7 @@ const worker = new ExportWorker(w);
 // 2. 初始化 WASM
 await worker.init();
 
-// 3. 导出数据（Worker 生成 → 主线程下载）
+// 3. 导出数据（Worker 生成 → 主线程校验文件名并触发下载）
 await worker.exportData(
   [{ name: "张三", age: 28 }],
   {
@@ -865,11 +1051,17 @@ worker.terminate();
 
 **方法**：
 
-- `init()` — 初始化 Worker 中的 WASM 模块
-- `exportData(data, options?, workerOptions?)` — 生成文件并触发下载
+- `init(wasmUrl?)` — 初始化 Worker 中的 WASM 模块（并发调用自动去重）
+- `exportData(data, options?, workerOptions?)` — 生成文件并校验文件名后触发下载
 - `generateBytes(data, options?, workerOptions?)` — 仅生成文件字节
 - `terminate()` — 销毁 Worker
 
 **属性**：
 
 - `initialized: boolean` — WASM 是否初始化完成
+
+---
+
+## 许可证
+
+本项目采用 **[MIT + NO CLAUDE License (MITNC-1.0)](./LICENSE)** 许可证（`SPDX-License-Identifier: LicenseRef-MITNC-1.0`），详见根目录 `LICENSE` 文件。

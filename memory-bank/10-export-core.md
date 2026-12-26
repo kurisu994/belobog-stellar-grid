@@ -5,10 +5,14 @@ paths:
   - "src/lib.rs"
   - "src/utils.rs"
   - "src/core/mod.rs"
+  - "src/core/options.rs"
   - "src/core/export_*.rs"
   - "src/core/table_extractor.rs"
+  - "src/core/table_extractor/**"
   - "src/core/data_export.rs"
+  - "src/core/data_export/**"
   - "src/core/style.rs"
+  - "src/core/style/**"
   - "src/batch_export*.rs"
   - "src/streaming_export.rs"
 ---
@@ -28,19 +32,19 @@ paths:
 │  src/lib.rs  — 公开 API 再导出                          │
 ├─────────────────────────────────────────────────────────┤
 │  入口层                                                 │
-│   core/mod.rs          统一导出入口 + 选项解析          │
-│   batch_export.rs      CSV 分批异步                     │
-│   batch_export_xlsx.rs XLSX 分批异步（单表/多表）       │
-│   streaming_export.rs  流式 CSV                         │
+│   core/mod.rs + options.rs 统一导出入口 + 选项解析      │
+│   batch_export.rs          CSV 分批异步                 │
+│   batch_export_xlsx.rs     XLSX 分批异步（单表/多表）   │
+│   streaming_export.rs      流式 CSV（分块异步提取编码） │
 ├─────────────────────────────────────────────────────────┤
 │  数据层                                                 │
-│   core/table_extractor.rs  DOM 提取 + TableRowSources   │
-│   core/data_export.rs      JS 数组/树形 → TableData     │
+│   core/table_extractor/    DOM 提取 + TableRowSources   │
+│   core/data_export/        JS 数组/树形 → TableData     │
 ├─────────────────────────────────────────────────────────┤
 │  生成层                                                 │
-│   core/export_csv.rs   CSV 编码 + 下载                  │
-│   core/export_xlsx.rs  write_sheet + 下载               │
-│   core/style.rs        StyleSheet 三级样式              │
+│   core/export_csv.rs       CSV 编码 + 下载              │
+│   core/export_xlsx.rs      write_sheet + 下载           │
+│   core/style/              StyleSheet 三级样式          │
 ├─────────────────────────────────────────────────────────┤
 │  基础设施                                               │
 │   resource.rs   Blob 下载助手 + URL 生命周期（见 12）   │
@@ -55,15 +59,15 @@ paths:
 src/
 ├── lib.rs                  只做模块声明与公开再导出，不写业务
 ├── core/
-│   ├── mod.rs              wasm_bindgen 入口、选项解析
-│   ├── data_export.rs      JS 数据 → TableData（表头/数据/合并/样式）
-│   ├── table_extractor.rs  DOM 提取、TableData、TableRowSources
+│   ├── mod.rs              wasm_bindgen 入口与协调（选项解析抽离至 options.rs）
+│   ├── data_export/        JS 数据 → TableData（表头/数据/合并/样式/树形拍平）
+│   ├── table_extractor/    DOM 提取、TableData、TableRowSources
 │   ├── export_csv.rs       CSV 字节生成与下载
 │   ├── export_xlsx.rs      XLSX 写入与下载
-│   └── style.rs            CellStyle / StyleSheet / 颜色归一化
+│   └── style/              CellStyle / StyleSheet / 颜色归一化
 ├── batch_export.rs         CSV 分批
 ├── batch_export_xlsx.rs    XLSX 分批
-├── streaming_export.rs     流式 CSV
+├── streaming_export.rs     流式 CSV（按块异步提取编码）
 ├── resource.rs             UrlGuard / schedule_url_revoke / 下载助手
 ├── utils.rs                通用工具
 └── validation.rs           文件名安全
@@ -91,7 +95,7 @@ resource::trigger_bytes_download(bytes, mime, filename, default_name, ext)
 resource::trigger_blob_download(parts, mime, filename, default_name, ext)
 ```
 
-内部顺序固定：**先校验文件名 → 再创建 Blob → 再创建 Object URL → 点击 → 延迟 revoke**。
+内部顺序固定：**先校验文件名 → 再创建 Blob → 创建 Object URL 并由 `UrlGuard` 保护 `click()` 前异常退出 → 点击下载 → 移交 `schedule_url_revoke` 延迟 10 秒释放**。
 新增导出格式时复用它，不要各自复制一份 DOM 锚点逻辑。
 
 ### XLSX 写入统一走 write_sheet
@@ -120,9 +124,9 @@ resource::trigger_blob_download(parts, mime, filename, default_name, ext)
 
 | 常量 | 值 | 位置 |
 | ---- | -- | ---- |
-| `MAX_DEPTH` | 64 | `src/core/data_export.rs`（递归深度） |
-| `MAX_HEADER_CELLS` | 100_000 | `src/core/data_export.rs` |
-| `MAX_DATA_CELLS` | 5_000_000 | `src/core/data_export.rs` |
+| `MAX_DEPTH` | 64 | `src/core/data_export/`（递归深度） |
+| `MAX_HEADER_CELLS` | 100_000 | `src/core/data_export/` |
+| `MAX_DATA_CELLS` | 5_000_000 | `src/core/data_export/` |
 | `EXCEL_MAX_ROW` / `EXCEL_MAX_COL` | 1_048_575 / 16_383 | `src/core/export_xlsx.rs` |
 | `DEFAULT_CHUNK_SIZE` | 5000 | `src/streaming_export.rs` |
 

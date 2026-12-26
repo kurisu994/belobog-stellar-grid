@@ -24,8 +24,9 @@ async function setupPage(page: Page) {
     consoleLogs.push(msg.text());
   });
 
-  await page.goto('/examples/container-export.html', { waitUntil: 'networkidle' });
-  await page.waitForTimeout(1000);
+  await page.goto('/examples/container-export.html', { waitUntil: 'domcontentloaded' });
+  await expect.poll(() => consoleLogs.some((log) => log.includes('WebAssembly 已初始化'))).toBe(true);
+  await page.waitForFunction(() => typeof Reflect.get(window, 'exportWrapperXlsx') === 'function');
 }
 
 test.describe('容器内表格导出', () => {

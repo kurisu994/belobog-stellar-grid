@@ -420,8 +420,8 @@
                 document.getElementById('visible-rows').textContent =
                     (this.visibleEnd - this.visibleStart).toLocaleString();
 
-                // 清空并重新渲染可见区域
-                this.tbody.innerHTML = '';
+                // 清空并重新渲染可见区域（使用安全 DOM API）
+                const fragment = document.createDocumentFragment();
 
                 for (let i = this.visibleStart; i < this.visibleEnd; i++) {
                     const rowData = this.data[i];
@@ -431,16 +431,14 @@
                     row.style.width = '100%';
                     row.style.height = `${ROW_HEIGHT}px`;
 
-                    row.innerHTML = `
-                        <td>${rowData.id}</td>
-                        <td>${rowData.product}</td>
-                        <td>${rowData.category}</td>
-                        <td>${rowData.price}</td>
-                        <td>${rowData.stock}</td>
-                        <td>${rowData.sales}</td>
-                    `;
-                    this.tbody.appendChild(row);
+                    for (const value of [rowData.id, rowData.product, rowData.category, rowData.price, rowData.stock, rowData.sales]) {
+                        const td = document.createElement('td');
+                        td.textContent = String(value);
+                        row.appendChild(td);
+                    }
+                    fragment.appendChild(row);
                 }
+                this.tbody.replaceChildren(fragment);
             }
 
             updateData(data) {
@@ -478,7 +476,7 @@
                         tableData = rows;
 
                         // 重置 tbody
-                        tbody.innerHTML = '';
+                        tbody.replaceChildren();
 
                         // 根据数据量选择渲染模式
                         if (totalCount < VIRTUAL_SCROLL_THRESHOLD) {
@@ -490,14 +488,11 @@
                             const fragment = document.createDocumentFragment();
                             rows.forEach(rowData => {
                                 const row = document.createElement('tr');
-                                row.innerHTML = `
-                                    <td>${rowData.id}</td>
-                                    <td>${rowData.product}</td>
-                                    <td>${rowData.category}</td>
-                                    <td>${rowData.price}</td>
-                                    <td>${rowData.stock}</td>
-                                    <td>${rowData.sales}</td>
-                                `;
+                                for (const value of [rowData.id, rowData.product, rowData.category, rowData.price, rowData.stock, rowData.sales]) {
+                                    const td = document.createElement('td');
+                                    td.textContent = String(value);
+                                    row.appendChild(td);
+                                }
                                 fragment.appendChild(row);
                             });
                             tbody.appendChild(fragment);
@@ -539,18 +534,21 @@
             });
         }
 
-        // 添加日志
+        // 添加日志（使用安全 DOM API 写入文本，避免拼接动态内容到 innerHTML）
         function addLog(message) {
             const log = document.getElementById('log');
             const entry = document.createElement('div');
             entry.className = 'log-entry';
 
-            const time = new Date().toLocaleTimeString('zh-CN');
-            entry.innerHTML = `
-                <span class="log-time">${time}</span>
-                <span class="log-message">${message}</span>
-            `;
+            const timeSpan = document.createElement('span');
+            timeSpan.className = 'log-time';
+            timeSpan.textContent = new Date().toLocaleTimeString('zh-CN');
 
+            const messageSpan = document.createElement('span');
+            messageSpan.className = 'log-message';
+            messageSpan.textContent = String(message);
+
+            entry.append(timeSpan, messageSpan);
             log.appendChild(entry);
             log.scrollTop = log.scrollHeight;
         }

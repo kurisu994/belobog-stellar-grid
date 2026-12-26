@@ -88,46 +88,65 @@ e2e-headed: build
 # 内部配方：升级版本 (逻辑核心)
 bump-core level:
     #!/bin/bash
-    set -e
+    set -euo pipefail
     # 获取当前版本
-    current=$(grep "^version" Cargo.toml | sed 's/version = "\(.*\)"/\1/')
+    current=$(grep "^version" Cargo.toml | head -n 1 | sed 's/version = "\(.*\)"/\1/')
     echo "📌 当前版本: $current"
     echo "🔖 升级级别: {{level}}"
-    
-    # 升级 Cargo.toml
+
+    # 升级 Cargo.toml（同时更新 Cargo.lock）
     cargo set-version --bump {{level}}
-    new=$(grep "^version" Cargo.toml | sed 's/version = "\(.*\)"/\1/')
+    new=$(grep "^version" Cargo.toml | head -n 1 | sed 's/version = "\(.*\)"/\1/')
     echo "✅ Cargo.toml 版本已更新: $current -> $new"
-    
-    # 更新 README.md
-    # 使用 perl 来处理跨平台兼容性 (macOS/Linux)
-    if perl -i -pe "s/version-$current/version-$new/g" README.md; then
-        echo "✅ README.md 版本已更新: $current -> $new"
-    else
-        echo "⚠️  README.md 版本更新失败 (可能未找到匹配版本号)"
-    fi
-    
-    # 同步子包版本
-    for pkg in packages/types packages/react packages/vue packages/svelte packages/solid packages/worker; do
+
+    # 更新 README.md（使用 \Q...\E 转义点号，同时同步徽章与 CDN 链接并校验生效）
+    CURRENT_VER="$current" NEW_VER="$new" perl -0777 -i -pe '
+        my $badge = s/version-\Q$ENV{CURRENT_VER}\E/version-$ENV{NEW_VER}/g;
+        my $cdn = s/belobog-stellar-grid\@\Q$ENV{CURRENT_VER}\E/belobog-stellar-grid\@$ENV{NEW_VER}/g;
+        die "❌ README.md 未找到 version-$ENV{CURRENT_VER} 徽章\n" unless $badge > 0;
+        die "❌ README.md 未找到 belobog-stellar-grid\@$ENV{CURRENT_VER} CDN 链接\n" unless $cdn > 0;
+    ' README.md
+    echo "✅ README.md 徽章与 CDN 版本已更新: $current -> $new"
+
+    # 更新 examples/cdn-export.html 中的 CDN 版本号并校验生效
+    CURRENT_VER="$current" NEW_VER="$new" perl -0777 -i -pe '
+        my $cdn = s/belobog-stellar-grid\@\Q$ENV{CURRENT_VER}\E/belobog-stellar-grid\@$ENV{NEW_VER}/g;
+        die "❌ examples/cdn-export.html 未找到 belobog-stellar-grid\@$ENV{CURRENT_VER}\n" unless $cdn > 0;
+    ' examples/cdn-export.html
+    echo "✅ examples/cdn-export.html CDN 版本已更新: $current -> $new"
+
+    # 同步全部 6 个子包版本号
+    for pkg in packages/types packages/worker packages/react packages/vue packages/svelte packages/solid; do
         if [ -f "$pkg/package.json" ]; then
-            perl -i -pe "s/\"version\": \".*?\"/\"version\": \"$new\"/" "$pkg/package.json"
+            NEW_VER="$new" perl -0777 -i -pe '
+                my $n = s/"version":\s*"[^"]*"/"version": "$ENV{NEW_VER}"/;
+                die "❌ $ARGV 未找到 version 字段\n" unless $n > 0;
+            ' "$pkg/package.json"
             echo "✅ $pkg/package.json 版本已更新: -> $new"
         fi
     done
-    
-    # 同步子包中 @bsg-export/types 的依赖版本号
-    for pkg in packages/react packages/vue packages/svelte packages/solid; do
-        if [ -f "$pkg/package.json" ] && grep -q '"@bsg-export/types"' "$pkg/package.json"; then
-            perl -i -pe 's/"@bsg-export\/types": "\^.*?"/"@bsg-export\/types": "^'"$new"'"/' "$pkg/package.json"
-            echo "✅ $pkg/package.json @bsg-export/types 依赖已同步: -> ^$new"
+
+    # 同步 5 个子包 peerDependencies 中的主包最低版本要求
+    for pkg in packages/worker packages/react packages/vue packages/svelte packages/solid; do
+        if [ -f "$pkg/package.json" ]; then
+            NEW_VER="$new" perl -0777 -i -pe '
+                my $n = s/"belobog-stellar-grid":\s*">=[^"]*"/"belobog-stellar-grid": ">=$ENV{NEW_VER}"/g;
+                die "❌ $ARGV 未找到 peerDependencies.belobog-stellar-grid\n" unless $n > 0;
+            ' "$pkg/package.json"
+            echo "✅ $pkg/package.json peerDependencies.belobog-stellar-grid 已同步: -> >=$new"
         fi
     done
-    
-    # 更新 CHANGELOG.md：将 [Unreleased] 替换为版本号 + 日期
+
+    # 更新 CHANGELOG.md：在 [Unreleased] 下插入新版本标题与日期
     if grep -q '## \[Unreleased\]' CHANGELOG.md; then
         today=$(date +%Y-%m-%d)
-        perl -i -pe "s/## \\[Unreleased\\]/## \\[Unreleased\\]\\n\\n---\\n\\n## [$new] - $today/" CHANGELOG.md
+        NEW_VER="$new" TODAY="$today" perl -0777 -i -pe '
+            my $n = s/## \[Unreleased\]/## [Unreleased]\n\n---\n\n## [$ENV{NEW_VER}] - $ENV{TODAY}/;
+            die "❌ CHANGELOG.md 未能更新 [Unreleased]\n" unless $n > 0;
+        ' CHANGELOG.md
         echo "✅ CHANGELOG.md 已更新: [Unreleased] -> [$new] - $today"
+    else
+        echo "⚠️  CHANGELOG.md 未找到 ## [Unreleased]，请手动确认变更日志"
     fi
 
 # 升级版本 (手动模式)
@@ -146,46 +165,80 @@ release level: check test (bump-core level)
 # 用法: just ci-release patch  # 或 minor/major
 ci-release level: check test
     #!/bin/bash
-    set -e
-    
-    # 检查工作区是否干净
-    if ! git diff --quiet; then
+    set -euo pipefail
+
+    # 检查工作区与暂存区是否干净
+    if ! git diff --quiet || ! git diff --cached --quiet; then
         echo "⚠️  工作区有未提交的更改，请先处理"
         git status --short
         exit 1
     fi
 
+    # 回滚 bump-core 修改的全部文件
+    rollback_release() {
+        git checkout -- \
+            Cargo.toml \
+            Cargo.lock \
+            README.md \
+            CHANGELOG.md \
+            examples/cdn-export.html \
+            packages/types/package.json \
+            packages/worker/package.json \
+            packages/react/package.json \
+            packages/vue/package.json \
+            packages/svelte/package.json \
+            packages/solid/package.json
+    }
+
     # 调用核心版本升级逻辑
     just bump-core {{level}}
-    
+
     # 获取新版本号
-    new=$(grep "^version" Cargo.toml | sed 's/version = "\(.*\)"/\1/')
-    
+    new=$(grep "^version" Cargo.toml | head -n 1 | sed 's/version = "\(.*\)"/\1/')
+    commit_msg="🔖 chore(release): 升级版本至 v$new"
+
     echo ""
     echo "📋 将要执行的操作:"
-    echo "   1. git add ."
-    echo "   2. git commit -m \"chore: bump version to $new\""
+    echo "   1. git add Cargo.toml Cargo.lock README.md CHANGELOG.md examples/cdn-export.html packages/*/package.json"
+    echo "   2. git commit -m \"$commit_msg\""
     echo "   3. git tag v$new"
     echo "   4. git push origin main --tags"
     echo ""
-    
-    # 交互式确认 (仅在非 CI 环境或显式交互时)
-    # 注意: 在 CI 环境中通常会自动同意，但在本地运行 ci-release 时需要确认
-    read -p "确认发布 v$new 到 npm? (y/N) " -n 1 -r
-    echo
-    
-    if [[ ! $REPLY =~ ^[Yy]$ ]]; then
-        echo "❌ 已取消，回滚版本..."
-        git checkout Cargo.toml README.md
+
+    # 非交互安全处理：CI=true 自动确认；无 TTY 且非 CI 时安全取消并回滚
+    if [ "${CI:-}" = "true" ]; then
+        echo "🤖 检测到 CI=true，自动确认发布 v$new"
+    elif [ ! -t 0 ]; then
+        echo "❌ 非交互终端且未设置 CI=true，已取消发布并回滚所有版本变更..."
+        rollback_release
         exit 1
+    else
+        read -p "确认发布 v$new 到 npm? (y/N) " -n 1 -r || REPLY=""
+        echo
+        if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+            echo "❌ 已取消，回滚所有版本变更..."
+            rollback_release
+            exit 1
+        fi
     fi
-    
+
     # 提交和推送
-    git add .
-    git commit -m "chore: bump version to $new"
+    git add \
+        Cargo.toml \
+        Cargo.lock \
+        README.md \
+        CHANGELOG.md \
+        examples/cdn-export.html \
+        packages/types/package.json \
+        packages/worker/package.json \
+        packages/react/package.json \
+        packages/vue/package.json \
+        packages/svelte/package.json \
+        packages/solid/package.json
+    git commit -m "$commit_msg"
     git tag "v$new"
     git push origin main --tags
-    
+
     echo ""
     echo "🎉 已推送 v$new，GitHub Actions 将自动发布到 npm"
     echo "📦 查看进度: https://github.com/kurisu994/belobog-stellar-grid/actions"
@@ -194,27 +247,27 @@ ci-release level: check test
 # 子包构建与发布
 # -----------------------------------------------------------------------------
 
-# 构建子包 (types/react/vue)
+# 构建子包 (types/worker/react/vue/svelte/solid，按依赖顺序构建)
 build-packages:
     #!/bin/bash
-    set -e
-    for pkg in packages/types packages/react packages/vue packages/svelte packages/solid packages/worker; do
+    set -euo pipefail
+    for pkg in packages/types packages/worker packages/react packages/vue packages/svelte packages/solid; do
         if [ -d "$pkg" ]; then
             echo "📦 构建 $pkg..."
-            cd "$pkg" && pnpm install --frozen-lockfile && pnpm run build && cd ../..
+            (cd "$pkg" && pnpm install --frozen-lockfile && pnpm run build)
             echo "✅ $pkg 构建完成"
         fi
     done
 
-# 发布子包到 npm
+# 发布子包到 npm (按 types -> worker -> 框架包 依赖顺序发布)
 publish-packages tag="latest":
     #!/bin/bash
-    set -e
+    set -euo pipefail
     tag="{{tag}}"
     staging="$(mktemp -d)"
     trap 'rm -rf "$staging"' EXIT
     node packages/scripts/prepare-publish.mjs "$staging"
-    for package in types react vue svelte solid worker; do
+    for package in types worker react vue svelte solid; do
         pnpm --dir "$staging/$package" publish --access public --no-git-checks --tag "$tag"
     done
 

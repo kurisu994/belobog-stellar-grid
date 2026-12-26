@@ -25,8 +25,8 @@ async function setupPage(page: Page) {
     consoleLogs.push(msg.text());
   });
 
-  await page.goto('/examples/tree-export.html', { waitUntil: 'networkidle' });
-  await page.waitForTimeout(1000);
+  await page.goto('/examples/tree-export.html', { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => typeof Reflect.get(window, 'exportScenario4') === 'function');
 }
 
 test.describe('树形数据导出 - export_data() 树形模式', () => {

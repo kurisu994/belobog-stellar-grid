@@ -66,11 +66,11 @@
 | 规范文件 | 描述 | 触发路径 |
 | -------- | ---- | -------- |
 | `00-project.md` | 项目定位、功能边界、核心用户流与产品约束（开局必读） | —（开局必读，不自动注入） |
-| `10-export-core.md` | 导出主干架构、统一写入/下载路径、安全上限常量与公开 WASM API | `src/lib.rs` `src/utils.rs` `src/core/mod.rs` `src/core/export_*.rs` `src/core/table_extractor.rs` `src/core/data_export.rs` `src/core/style.rs` `src/batch_export*.rs` `src/streaming_export.rs` |
-| `11-excel-preview.md` | Excel 在线预览的 OOXML 解析、合并坐标、条件格式与安全上限 | `src/core/excel_reader.rs` `src/core/excel_style.rs` `src/core/html_builder.rs` |
+| `10-export-core.md` | 导出主干架构、统一写入/下载路径、安全上限常量与公开 WASM API | `src/lib.rs` `src/utils.rs` `src/core/mod.rs` `src/core/options.rs` `src/core/export_*.rs` `src/core/table_extractor.rs` `src/core/table_extractor/**` `src/core/data_export.rs` `src/core/data_export/**` `src/core/style.rs` `src/core/style/**` `src/batch_export*.rs` `src/streaming_export.rs` |
+| `11-excel-preview.md` | Excel 在线预览的 OOXML 解析、合并坐标、条件格式与安全上限 | `src/core/excel_reader.rs` `src/core/excel_reader/**` `src/core/excel_preflight.rs` `src/core/excel_preflight/**` `src/core/excel_style.rs` `src/core/excel_style/**` `src/core/html_builder.rs` `src/core/html_builder/**` |
 | `12-security-resource.md` | 文件名校验、CSV/Excel 注入防护与 Blob URL 生命周期管理 | `src/validation.rs` `src/resource.rs` |
 | `13-testing.md` | 测试分层、命名规范、wasm32 测试标记与运行命令 | `tests/**` `benches/**` `e2e/**` |
-| `14-build-release.md` | 工具链、依赖版本、编译配置、构建发布命令与 CI 流程 | `Justfile` `Cargo.toml` `.cargo/config.toml` `.github/workflows/**` `packages/**` |
+| `14-build-release.md` | 工具链、依赖版本、编译配置、构建发布命令与 CI 流程 | `justfile` `Cargo.toml` `.cargo/config.toml` `.github/workflows/**` `packages/**` `packages/scripts/**` |
 
 ## 平台支持
 

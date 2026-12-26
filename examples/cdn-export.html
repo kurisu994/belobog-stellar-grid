@@ -279,13 +279,20 @@
       const btnXlsx = document.getElementById("btn-xlsx");
       const statusMsg = document.getElementById("status-msg");
 
+      function setStatus(className, text) {
+        const span = document.createElement("span");
+        span.className = className;
+        span.textContent = text;
+        statusMsg.replaceChildren(span);
+      }
+
       async function bootstrap() {
         try {
           // 初始化 WASM
           await init();
 
           // 更新 UI
-          statusMsg.innerHTML = '<span class="success">✅ WASM 初始化成功！可以点击按钮导出了。</span>';
+          setStatus("success", "✅ WASM 初始化成功！可以点击按钮导出了。");
           btnCsv.disabled = false;
           btnXlsx.disabled = false;
 
@@ -297,7 +304,7 @@
             export_table("demo-table", "CDN_示例数据.xlsx", ExportFormat.Xlsx);
           };
         } catch (e) {
-          statusMsg.innerHTML = `<span class="error">❌ WASM 加载失败：${e.message || e}</span>`;
+          setStatus("error", `❌ WASM 加载失败：${e?.message || e}`);
           console.error(e);
         }
       }

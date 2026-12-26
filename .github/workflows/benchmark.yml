@@ -6,8 +6,7 @@ on:
       - "v*"
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -18,6 +17,8 @@ jobs:
   rust-benchmark:
     name: Rust Benchmark
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - uses: actions/checkout@v4
@@ -37,7 +38,7 @@ jobs:
             ${{ runner.os }}-cargo-bench-
 
       - name: 运行 Benchmark
-        run: cargo bench --bench export_benchmarks -- --output-format bencher | tee benchmark_output.txt
+        run: cargo bench --locked --bench export_benchmarks -- --output-format bencher | tee benchmark_output.txt
 
       - name: 确保 gh-pages 分支存在
         run: |
@@ -99,6 +100,20 @@ jobs:
       - name: 构建 WASM
         run: wasm-pack build --target web --release
 
+      - name: 安装并执行 wasm-opt 体积优化
+        run: |
+          set -euo pipefail
+          if ! command -v wasm-opt >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends binaryen
+          fi
+          if ! command -v wasm-opt >/dev/null 2>&1; then
+            echo "❌ 错误：未能找到或安装 wasm-opt (binaryen)"
+            exit 1
+          fi
+          wasm-opt --version
+          wasm-opt -Oz pkg/belobog_stellar_grid_bg.wasm -o pkg/belobog_stellar_grid_bg.wasm
+
       - name: 检查包大小
         run: |
           WASM_FILE="pkg/belobog_stellar_grid_bg.wasm"
@@ -106,7 +121,7 @@ jobs:
           SIZE_KB=$((SIZE / 1024))
           SIZE_MB=$(echo "scale=2; $SIZE / 1024 / 1024" | bc)
 
-          echo "## 📦 WASM 产物大小" >> $GITHUB_STEP_SUMMARY
+          echo "## 📦 WASM 产物大小（wasm-opt -Oz 优化后）" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "| 指标 | 值 |" >> $GITHUB_STEP_SUMMARY
           echo "|---|---|" >> $GITHUB_STEP_SUMMARY
@@ -120,9 +135,9 @@ jobs:
 
           echo "" >> $GITHUB_STEP_SUMMARY
 
-          # 体积阈值检查（2MB 警告）
-          if [ $SIZE -gt 2097152 ]; then
-            echo "> ⚠️ **警告**: WASM 体积超过 2MB，请关注是否引入了不必要的依赖" >> $GITHUB_STEP_SUMMARY
+          # 体积阈值检查（统一为 2 MiB = 2,097,152 bytes）
+          if [ "$SIZE" -gt 2097152 ]; then
+            echo "> ⚠️ **警告**: WASM 体积超过 2 MiB (2,097,152 bytes)，请关注是否引入了不必要的依赖" >> $GITHUB_STEP_SUMMARY
           else
             echo "> ✅ WASM 体积在合理范围内" >> $GITHUB_STEP_SUMMARY
           fi
@@ -133,6 +148,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: [rust-benchmark, wasm-size]
     if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
 
     steps:
       - uses: actions/checkout@v4
@@ -158,6 +175,19 @@ jobs:
 
       - name: 构建 WASM
         run: wasm-pack build --target web --release
+
+      - name: 安装并执行 wasm-opt 体积优化
+        run: |
+          set -euo pipefail
+          if ! command -v wasm-opt >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends binaryen
+          fi
+          if ! command -v wasm-opt >/dev/null 2>&1; then
+            echo "❌ 错误：未能找到或安装 wasm-opt (binaryen)"
+            exit 1
+          fi
+          wasm-opt -Oz pkg/belobog_stellar_grid_bg.wasm -o pkg/belobog_stellar_grid_bg.wasm
 
       - name: 准备部署目录
         run: |

@@ -9,8 +9,14 @@ on:
         default: ""
         type: string
   push:
+    branches:
+      - main
     tags:
       - "v*"
+  pull_request:
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -18,11 +24,13 @@ env:
 
 jobs:
   # 手动补发使用当前工作流，但所有源码与产物必须来自指定的已有标签。
+  # 日常 main 推送与 PR 仅执行门禁验证，绝不触发 npm 发布或 GitHub Release。
   resolve-release:
     name: 确定验证与发布版本
     runs-on: ubuntu-latest
     outputs:
       source_sha: ${{ steps.source.outputs.source_sha }}
+      checkout_ref: ${{ steps.source.outputs.checkout_ref }}
       version: ${{ steps.source.outputs.version }}
       tag: ${{ steps.source.outputs.tag }}
       publish: ${{ steps.source.outputs.publish }}
@@ -41,10 +49,11 @@ jobs:
           set -euo pipefail
           tag=""
           publish=false
-          source_sha="$WORKFLOW_SHA"
+          source_sha=$(git rev-parse HEAD)
+          checkout_ref=""
           if [[ "$EVENT_NAME" == "push" && "$EVENT_REF" == refs/tags/v* ]]; then
             tag="${EVENT_REF#refs/tags/}"
-          elif [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+          elif [[ "$EVENT_NAME" == "workflow_dispatch" && -n "$INPUT_RELEASE_TAG" ]]; then
             tag="$INPUT_RELEASE_TAG"
           fi
           if [[ -n "$tag" ]]; then
@@ -53,15 +62,19 @@ jobs:
               exit 1
             fi
             source_sha=$(git rev-parse --verify "refs/tags/$tag^{commit}")
+            checkout_ref="$source_sha"
             publish=true
+            version=$(git show "$source_sha:Cargo.toml" | python3 -c 'import sys,tomllib; print(tomllib.load(sys.stdin.buffer)["package"]["version"])')
+          else
+            version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
           fi
-          version=$(git show "$source_sha:Cargo.toml" | python3 -c 'import sys,tomllib; print(tomllib.load(sys.stdin.buffer)["package"]["version"])')
           if [[ "$publish" == true && "$tag" != "v$version" ]]; then
             echo "错误：标签 $tag 与源码版本 $version 不一致"
             exit 1
           fi
           {
             echo "source_sha=$source_sha"
+            echo "checkout_ref=$checkout_ref"
             echo "version=$version"
             echo "tag=$tag"
             echo "publish=$publish"
@@ -76,7 +89,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.resolve-release.outputs.source_sha }}
+          ref: ${{ needs.resolve-release.outputs.checkout_ref }}
 
       - name: 安装 Rust
         uses: dtolnay/rust-toolchain@stable
@@ -100,7 +113,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.resolve-release.outputs.source_sha }}
+          ref: ${{ needs.resolve-release.outputs.checkout_ref }}
       - uses: dtolnay/rust-toolchain@1.85.0
         with:
           targets: wasm32-unknown-unknown
@@ -116,7 +129,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.resolve-release.outputs.source_sha }}
+          ref: ${{ needs.resolve-release.outputs.checkout_ref }}
 
       - name: 安装 Rust
         uses: dtolnay/rust-toolchain@stable
@@ -158,17 +171,31 @@ jobs:
       - name: 构建 WebAssembly 包
         run: wasm-pack build --target web --release
 
+      - name: 安装并执行 wasm-opt 体积优化
+        run: |
+          set -euo pipefail
+          if ! command -v wasm-opt >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends binaryen
+          fi
+          if ! command -v wasm-opt >/dev/null 2>&1; then
+            echo "❌ 错误：未能找到或安装 wasm-opt (binaryen)"
+            exit 1
+          fi
+          wasm-opt --version
+          wasm-opt -Oz pkg/belobog_stellar_grid_bg.wasm -o pkg/belobog_stellar_grid_bg.wasm
+
       - name: 检查包大小
         run: |
-          echo "WebAssembly 文件大小:"
+          echo "WebAssembly 文件大小（wasm-opt -Oz 优化后）:"
           ls -lh pkg/belobog_stellar_grid_bg.wasm
 
           PACKAGE_SIZE=$(stat -c%s pkg/belobog_stellar_grid_bg.wasm)
           echo "包大小: ${PACKAGE_SIZE} bytes"
 
-          # WASM 文件大小限制调整为 2MB（包含 xlsx 支持后体积增大）
-          if [ $PACKAGE_SIZE -gt 2048000 ]; then
-            echo "⚠️ 警告: 包大小超过 2MB"
+          # WASM 文件大小限制统一为 2 MiB (2,097,152 bytes)
+          if [ "$PACKAGE_SIZE" -gt 2097152 ]; then
+            echo "⚠️ 警告: 包大小超过 2 MiB (2,097,152 bytes)"
           else
             echo "✅ 包大小合理"
           fi
@@ -188,7 +215,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.resolve-release.outputs.source_sha }}
+          ref: ${{ needs.resolve-release.outputs.checkout_ref }}
       - uses: actions/download-artifact@v4
         with:
           name: wasm-package
@@ -220,7 +247,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.resolve-release.outputs.source_sha }}
+          ref: ${{ needs.resolve-release.outputs.checkout_ref }}
       - uses: actions/download-artifact@v4
         with:
           name: wasm-package
@@ -233,7 +260,7 @@ jobs:
           node-version: "22"
       - name: 构建所有子包
         run: |
-          for package in types react vue svelte solid worker; do
+          for package in types worker react vue svelte solid; do
             pnpm --dir "packages/$package" install --frozen-lockfile
             pnpm --dir "packages/$package" run build
           done
@@ -253,7 +280,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.resolve-release.outputs.source_sha }}
+          ref: ${{ needs.resolve-release.outputs.checkout_ref }}
 
       - name: 下载 WebAssembly 包
         uses: actions/download-artifact@v4
@@ -276,7 +303,7 @@ jobs:
         run: |
           node --input-type=module <<'NODE'
           import { readFileSync } from 'node:fs';
-          const directories = ['pkg', ...['types', 'react', 'vue', 'svelte', 'solid', 'worker'].map(name => `packages/${name}`)];
+          const directories = ['pkg', ...['types', 'worker', 'react', 'vue', 'svelte', 'solid'].map(name => `packages/${name}`)];
           for (const directory of directories) {
             const manifest = JSON.parse(readFileSync(`${directory}/package.json`, 'utf8'));
             if (manifest.version !== process.env.RELEASE_VERSION) {
@@ -284,7 +311,7 @@ jobs:
             }
           }
           NODE
-          for package in types react vue svelte solid worker; do
+          for package in types worker react vue svelte solid; do
             pnpm --dir "packages/$package" install --frozen-lockfile
             pnpm --dir "packages/$package" run build
           done
@@ -299,7 +326,7 @@ jobs:
           import { readFileSync } from 'node:fs';
           import { spawnSync } from 'node:child_process';
           if (!process.env.NODE_AUTH_TOKEN) throw new Error('未配置 NPM_TOKEN');
-          const directories = ['pkg', ...['types', 'react', 'vue', 'svelte', 'solid', 'worker'].map(name => `${process.env.STAGING_DIR}/${name}`)];
+          const directories = ['pkg', ...['types', 'worker', 'react', 'vue', 'svelte', 'solid'].map(name => `${process.env.STAGING_DIR}/${name}`)];
           for (const directory of directories) {
             const { name, version } = JSON.parse(readFileSync(`${directory}/package.json`, 'utf8'));
             const response = await fetch(`https://registry.npmjs.org/${encodeURIComponent(name)}/${version}`, {
@@ -334,14 +361,14 @@ jobs:
     name: 创建 GitHub Release
     runs-on: ubuntu-latest
     needs: [resolve-release, check, build-wasm, browser-test, packages-check]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.resolve-release.outputs.publish == 'true'
     permissions:
       contents: write
 
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.resolve-release.outputs.source_sha }}
+          ref: ${{ needs.resolve-release.outputs.checkout_ref }}
 
       - name: 提取版本号
         id: version

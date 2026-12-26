@@ -281,12 +281,11 @@
       <div class="info-box">
         <h3>🎯 功能说明</h3>
         <p>
-          <code>export_data_streaming()</code> 将 CSV 输出按
-          <code>chunkSize</code> 行分块写入，每块转为
-          <code>Uint8Array</code> 后立即释放 Rust 侧内存。<br />
-          适合 <strong>10 万行以上</strong>的超大数据集导出，内存峰值降低约
-          <strong>N/chunkSize</strong> 倍（N 为总行数）。<br />
-          XLSX 格式由于库限制会自动回退到同步导出。
+          <code>export_data_streaming()</code> 按
+          <code>chunkSize</code> 行分块异步提取与编码 CSV，每块转为
+          <code>Uint8Array</code> 后释放 Rust 侧当前分块编码缓冲，并在分块之间让出主线程以保持页面响应。<br />
+          适合 <strong>10 万行以上</strong>的大数据集导出，可有效降低单次编码缓冲峰值（完整分片最终拼接为下载 Blob）。<br />
+          XLSX 格式受底层写入库限制会自动回退到同步导出。
         </p>
       </div>
 
@@ -378,14 +377,22 @@
       let testColumns = null;
 
       // =====================================================================
-      // 日志工具
+      // 日志工具（使用安全 DOM API 写入文本，避免拼接动态内容到 innerHTML）
       // =====================================================================
       function addLog(message, type = "") {
         const log = document.getElementById("log");
         const entry = document.createElement("div");
         entry.className = "log-entry";
-        const time = new Date().toLocaleTimeString("zh-CN");
-        entry.innerHTML = `<span class="log-time">${time}</span><span class="log-message ${type}">${message}</span>`;
+
+        const timeSpan = document.createElement("span");
+        timeSpan.className = "log-time";
+        timeSpan.textContent = new Date().toLocaleTimeString("zh-CN");
+
+        const messageSpan = document.createElement("span");
+        messageSpan.className = type ? `log-message ${type}` : "log-message";
+        messageSpan.textContent = String(message);
+
+        entry.append(timeSpan, messageSpan);
         log.appendChild(entry);
         log.scrollTop = log.scrollHeight;
       }

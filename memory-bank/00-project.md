@@ -13,7 +13,7 @@ description: 项目定位、功能边界、核心用户流与产品约束（开�
 `belobog-stellar-grid` 是一个 **Rust + WebAssembly 表格导出库**，让浏览器端把 HTML 表格或 JS 数据导出为 **CSV / XLSX** 文件，并支持 **Excel 文件在线预览**。
 
 - 包名：`belobog-stellar-grid`
-- 版本：`1.1.9`
+- 版本：`1.1.10`
 - 许可：`MIT + NO CLAUDE License (MITNC-1.0)`
 - 仓库：<https://github.com/kurisu994/belobog-stellar-grid>
 - 产物类型：`cdylib`（wasm）+ `rlib`
@@ -45,9 +45,9 @@ description: 项目定位、功能边界、核心用户流与产品约束（开�
 | `@bsg-export/svelte` | Svelte 封装 |
 | `@bsg-export/solid` | Solid.js 封装 |
 | `@bsg-export/worker` | Web Worker 封装 |
-| `examples/` | 15 个可直接打开的示例页面 |
+| `examples/` | 14 个可直接打开的示例页面（含导航页 `index.html` 共 15 个 HTML 文件） |
 
-> 所有子包版本与主库保持一致（当前 `1.1.9`）。
+> 所有子包版本与主库保持一致（当前 `1.1.10`）。
 
 ## 功能范围
 
@@ -92,7 +92,7 @@ description: 项目定位、功能边界、核心用户流与产品约束（开�
     │       │  XLSX → write_string + 样式/合并/冻结
     │       └─ trigger_bytes_download
     │             ├─ prepare_download_filename（先校验！）
-    │             ├─ 创建 Blob + Object URL
+    │             ├─ 创建 Blob + Object URL（UrlGuard 保护 click 前异常路径）
     │             ├─ <a download> 点击
     │             └─ schedule_url_revoke（10 秒后释放）
     ▼
@@ -133,9 +133,9 @@ parse_excel_to_html(bytes, options) / parse_excel_to_json(...)
 | 约束 | 说明 |
 | ---- | ---- |
 | tbody 必须外置 | 传 `tbodyId` 时该元素**不能**在 `tableId` 表格内部，否则数据重复导出；`ensure_external_tbody` 运行时强制拦截 |
-| 公式注入 | CSV 字段以 `= + - @ \t \r` 开头会加前缀 `'`；会先剥离前导 BOM 再判断 |
+| 公式注入 | CSV 字段剥离前导 BOM 后，若首字符为 `= + - @ \t \r \n` 或剥离前导空白后首字符为 `= + - @` 会加前缀 `'` |
 | XLSX 写入 | 一律 `write_string`，绝不写公式 |
-| 文件名 | 禁止路径分隔符、控制字符、`< > : " \| ? *`、Windows 保留名、首尾点/空格、全角点号；上限 255 字节 |
+| 文件名 | 禁止路径分隔符、C0/C1 控制字符、Unicode Bidi 覆盖符、`< > : " \| ? *`、Windows 保留名、首尾点/空白、全角点号；补齐扩展名后上限 255 字节 |
 | 隐藏行列 | 预览与导出均可跳过 `display:none` / xlsx `hidden="1"` |
 | 错误消息 | 一律中文，面向最终用户 |
 

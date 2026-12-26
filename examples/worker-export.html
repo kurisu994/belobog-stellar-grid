@@ -162,7 +162,7 @@
         <!-- Worker 导出 vs 主线程导出对比 -->
         <div class="section">
             <h2>Worker 导出 vs 主线程导出</h2>
-            <p>生成 300000 行数据并导出，对比 Worker 和主线程的性能差异：</p>
+            <p>可自定义生成行数并导出，对比 Worker 和主线程的性能差异：</p>
 
             <div class="ticker-box">
                 <div>
@@ -172,6 +172,10 @@
                 <div>
                     <input class="ticker-input" id="test-input" placeholder="试试在导出时输入文字..." />
                     <div class="ticker-label">↑ 主线程阻塞时无法输入</div>
+                </div>
+                <div>
+                    <input class="ticker-input" id="row-count" type="number" value="50000" min="10" max="300000" step="1000" style="width: 140px;" />
+                    <div class="ticker-label">导出行数（默认 50,000）</div>
                 </div>
             </div>
 
@@ -190,8 +194,8 @@
             </div>
 
             <div class="button-group">
-                <button class="btn-worker" id="btn-worker" onclick="workerExport()">⚡ Worker 导出 300000 行 XLSX</button>
-                <button class="btn-main" id="btn-main" onclick="mainThreadExport()">🔴 主线程导出 300000 行 XLSX</button>
+                <button class="btn-worker" id="btn-worker" onclick="workerExport()">⚡ Worker 导出 XLSX</button>
+                <button class="btn-main" id="btn-main" onclick="mainThreadExport()">🔴 主线程导出 XLSX</button>
             </div>
         </div>
 
@@ -255,14 +259,21 @@ worker.<span class="func">terminate</span>();</pre>
             { title: '入职日期', key: 'date' },
         ];
 
+        function getRowCount() {
+            const parsed = parseInt(document.getElementById('row-count').value, 10);
+            if (!Number.isFinite(parsed) || parsed < 1) return 50000;
+            return Math.min(parsed, 300000);
+        }
+
         // Worker 导出
         window.workerExport = async () => {
             const btn = document.getElementById('btn-worker');
+            const rowCount = getRowCount();
             btn.disabled = true;
-            statusEl.textContent = '⏳ 生成数据中...';
+            statusEl.textContent = `⏳ 生成 ${rowCount.toLocaleString()} 行数据中...`;
             progressFill.style.width = '0%';
 
-            const data = generateData(300000);
+            const data = generateData(rowCount);
             statusEl.textContent = '⏳ Worker 导出中...';
 
             const start = performance.now();
@@ -274,7 +285,10 @@ worker.<span class="func">terminate</span>();</pre>
                 self.addEventListener('message', (e) => {
                     try {
                         const bytes = generate_data_bytes(e.data.data, e.data.options);
-                        self.postMessage({ type: 'result', bytes: bytes.buffer }, [bytes.buffer]);
+                        const buffer = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+                            ? bytes.buffer
+                            : bytes.slice().buffer;
+                        self.postMessage({ type: 'result', bytes: buffer }, [buffer]);
                     } catch (err) {
                         self.postMessage({ type: 'error', message: String(err) });
                     }
@@ -283,7 +297,36 @@ worker.<span class="func">terminate</span>();</pre>
             `;
             const blob = new Blob([workerCode], { type: 'application/javascript' });
             const workerUrl = URL.createObjectURL(blob);
-            const worker = new Worker(workerUrl, { type: 'module' });
+            let worker;
+            let cleaned = false;
+
+            const cleanup = () => {
+                if (cleaned) return;
+                cleaned = true;
+                if (worker) {
+                    worker.terminate();
+                }
+                URL.revokeObjectURL(workerUrl);
+                btn.disabled = false;
+            };
+
+            try {
+                worker = new Worker(workerUrl, { type: 'module' });
+            } catch (err) {
+                statusEl.textContent = `❌ 创建 Worker 失败: ${err}`;
+                cleanup();
+                return;
+            }
+
+            worker.addEventListener('error', (err) => {
+                statusEl.textContent = `❌ Worker 运行错误: ${err.message || '未知错误'}`;
+                cleanup();
+            });
+
+            worker.addEventListener('messageerror', () => {
+                statusEl.textContent = '❌ Worker 消息反序列化失败';
+                cleanup();
+            });
 
             worker.addEventListener('message', (e) => {
                 if (e.data.type === 'ready') {
@@ -307,17 +350,14 @@ worker.<span class="func">terminate</span>();</pre>
                     const url = URL.createObjectURL(fileBlob);
                     const a = document.createElement('a');
                     a.href = url;
-                    a.download = 'worker_300000行.xlsx';
+                    a.download = `worker_${rowCount}行.xlsx`;
                     a.click();
                     setTimeout(() => URL.revokeObjectURL(url), 10000);
 
-                    worker.terminate();
-                    URL.revokeObjectURL(workerUrl);
-                    btn.disabled = false;
+                    cleanup();
                 } else if (e.data.type === 'error') {
                     statusEl.textContent = `❌ 错误: ${e.data.message}`;
-                    worker.terminate();
-                    btn.disabled = false;
+                    cleanup();
                 }
             });
         };
@@ -325,11 +365,12 @@ worker.<span class="func">terminate</span>();</pre>
         // 主线程导出
         window.mainThreadExport = () => {
             const btn = document.getElementById('btn-main');
+            const rowCount = getRowCount();
             btn.disabled = true;
-            statusEl.textContent = '⏳ 生成数据中...';
+            statusEl.textContent = `⏳ 生成 ${rowCount.toLocaleString()} 行数据中...`;
             progressFill.style.width = '0%';
 
-            const data = generateData(300000);
+            const data = generateData(rowCount);
             statusEl.textContent = '🔴 主线程导出中（页面可能卡顿）...';
 
             // 使用 requestAnimationFrame 保证 UI 更新后再执行
@@ -339,7 +380,7 @@ worker.<span class="func">terminate</span>();</pre>
                     try {
                         export_data(data, {
                             columns,
-                            filename: '主线程_300000行.xlsx',
+                            filename: `主线程_${rowCount}行.xlsx`,
                             format: ExportFormat.Xlsx,
                             progressCallback: (p) => {
                                 progressFill.style.width = `${p}%`;

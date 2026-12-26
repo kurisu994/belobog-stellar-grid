@@ -28,8 +28,9 @@ async function setupPage(page: Page) {
     consoleLogs.push(msg.text());
   });
 
-  await page.goto('/examples/array-export.html', { waitUntil: 'networkidle' });
-  await page.waitForTimeout(1000);
+  await page.goto('/examples/array-export.html', { waitUntil: 'domcontentloaded' });
+  await expect.poll(() => consoleLogs.some((log) => log.includes('WebAssembly 已初始化'))).toBe(true);
+  await page.waitForFunction(() => typeof Reflect.get(window, 'exportBasicCsv') === 'function');
 }
 
 test.describe('数组直接导出 - export_data()', () => {
@@ -138,18 +139,15 @@ test.describe('数组直接导出 - export_data()', () => {
   test('错误处理：对象数组缺少 columns 配置', async ({ page }) => {
     await setupPage(page);
 
-    // 先注册 dialog handler（在点击之前）
-    page.on('dialog', async (dialog) => {
-      expect(dialog.message()).toContain('成功捕获预期错误');
-      await dialog.accept();
-    });
-
+    const dialogPromise = page.waitForEvent('dialog');
     // 点击错误用法按钮
     await page.locator('button', { hasText: '测试错误用法' }).click();
 
-    await page.waitForTimeout(1000);
+    const dialog = await dialogPromise;
+    expect(dialog.message()).toContain('成功捕获预期错误');
+    await dialog.accept();
 
     // 验证 console 中捕获了预期错误
-    expect(consoleLogs.some((log) => log.includes('捕获到预期错误'))).toBeTruthy();
+    await expect.poll(() => consoleLogs.some((log) => log.includes('捕获到预期错误'))).toBe(true);
   });
 });

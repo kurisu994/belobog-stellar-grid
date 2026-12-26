@@ -49,15 +49,15 @@ async function setupPage(page: Page) {
     consoleLogs.push(msg.text());
   });
 
-  await page.goto('/examples/benchmark.html', { waitUntil: 'networkidle' });
+  await page.goto('/examples/benchmark.html', { waitUntil: 'domcontentloaded' });
 
-  // 等待 WASM 初始化完成（页面会输出 "Benchmark 页面已初始化"）
+  // 等待 WASM 初始化及 1000 行 DOM 基准表格全部就绪
+  await expect(page.locator('#results')).toContainText('Benchmark 就绪', { timeout: 15000 });
+  await expect(page.locator('#benchmark-tbody tr')).toHaveCount(1000);
   await page.waitForFunction(
     () => typeof (window as any).benchmarkDomCsv === 'function',
     { timeout: 15000 }
   );
-  // 额外等待确保 DOM 表格渲染完成
-  await page.waitForTimeout(500);
 }
 
 test.describe('性能基准测试', () => {

@@ -3,9 +3,13 @@ name: 11-excel-preview
 description: Excel 在线预览的 OOXML 解析、合并坐标、条件格式与安全上限
 paths:
   - "src/core/excel_reader.rs"
+  - "src/core/excel_reader/**"
   - "src/core/excel_preflight.rs"
+  - "src/core/excel_preflight/**"
   - "src/core/excel_style.rs"
+  - "src/core/excel_style/**"
   - "src/core/html_builder.rs"
+  - "src/core/html_builder/**"
 ---
 
 # Excel 预览 (Excel Preview)
@@ -26,10 +30,10 @@ paths:
 
 ## 入口
 
-`src/core/excel_reader.rs::parse_excel` 是预览的唯一入口，
-`parse_excel_to_html` 与 `parse_excel_to_json` 都走它，区别只在 `src/core/html_builder.rs` 的输出层。
+`src/core/excel_reader/` 的 `parse_excel` 是预览的唯一入口，
+`parse_excel_to_html` 与 `parse_excel_to_json` 都走它，区别只在 `src/core/html_builder/` 的输出层。
 
-`get_excel_sheet_list` 单独提供工作表列表（含隐藏过滤）。
+`get_excel_sheet_list` 单独提供工作表列表（含隐藏状态）。`src/core/excel_preflight/` 在打开工作簿前先做原始体积、ZIP 条目/解压体积、共享字符串及工作表非空矩形面积安全预检（直接尝试 `ZipArchive::new`，不依赖 `PK` 前导魔数，封堵 ZIP preamble 绕过）。
 
 ## 关键设计模式
 
@@ -45,7 +49,9 @@ paths:
 ### 合并区域坐标是工作表绝对坐标
 
 `build_merge_map` 与 `build_skip_set` 的边界比较必须加 `range.start()` 偏移，
-写作 `data_* + start`。`range.start() != (0,0)` 时若用相对坐标，后半段合并会被误丢。
+写作 `data_* + start`。`range.start() != (0,0)` 时若用相对坐标，跨边界合并会被误丢或错位；
+若合并起点被前导裁剪或位于隐藏行列，须将可见渲染窗口内首个可见单元格提升为主格并重算可见跨度。
+`parseExcelToJson` 输出的 `ParsedSheet.mergedCells` 统一映射为与 `rows` / `colWidths` 一致的 **0-based 紧凑可见网格坐标**。
 
 ### 条件格式用范围表示，不展开坐标
 
@@ -84,12 +90,12 @@ Excel 条件格式常省略 `patternType`，缺省即视为 `patternType="solid"
 
 | 常量 | 值 | 位置 |
 | ---- | -- | ---- |
-| `MAX_ROWS_LIMIT` / `MAX_COLS_LIMIT` | 100_000 / 16_384 | `src/core/excel_reader.rs`（预览） |
-| `MAX_MERGE_EXPAND_CELLS` | 1_000_000 | `src/core/excel_reader.rs` |
-| `MAX_SHEET_XML_SIZE` | 50 MB | `src/core/excel_reader.rs` |
-| `MAX_XML_SIZE` | 50 MB | `src/core/excel_style.rs` |
-| 预检输入 / 单项解压 / 总解压 | 50 MiB / 50 MiB / 100 MiB | `src/core/excel_preflight.rs` |
-| `MAX_RANGE_CELLS` / `MAX_SHARED_STRINGS` | 1,000,000 / 1,000,000 | `src/core/excel_preflight.rs` |
+| `MAX_ROWS_LIMIT` / `MAX_COLS_LIMIT` | 100_000 / 16_384 | `src/core/excel_reader/`（预览） |
+| `MAX_MERGE_EXPAND_CELLS` | 1_000_000 | `src/core/excel_reader/` |
+| `MAX_SHEET_XML_SIZE` | 50 MB | `src/core/excel_reader/` |
+| `MAX_XML_SIZE` | 50 MB | `src/core/excel_style/` |
+| 预检输入 / 单项解压 / 总解压 | 50 MiB / 50 MiB / 100 MiB | `src/core/excel_preflight/` |
+| `MAX_RANGE_CELLS` / `MAX_SHARED_STRINGS` | 1,000,000 / 1,000,000 | `src/core/excel_preflight/` |
 
 ## 负向约束（❌ 不要这么做）
 

@@ -14,7 +14,8 @@
 - **框架集成**: 提供 `@bsg-export/react`、`@bsg-export/vue`、`@bsg-export/svelte`、`@bsg-export/solid` 官方封装组件。
 - **Web Worker 支持**: `@bsg-export/worker` 将导出计算移至 Worker 线程，主线程不阻塞。
 - **类型安全**: `@bsg-export/types` 提供严格的 TypeScript 类型定义。
-- **质量保证**: 204 个单元测试 + 47 个 E2E 测试，100% 测试覆盖，代码质量检查流程完善。
+- **质量保证**: Rust 原生单元/集成测试 + WASM 节点/浏览器回归测试 + Playwright 浏览器 E2E + 框架子包回归测试。
+- **许可证**: MIT + NO CLAUDE License (`MITNC-1.0`, `SPDX-License-Identifier: LicenseRef-MITNC-1.0`)，详见 `LICENSE`。
 
 ## 快速上手
 
@@ -65,7 +66,7 @@ export_table("my-table-id", "report.xlsx", ExportFormat.Xlsx, false, (progress) 
 - 支持树形数据（通过 `childrenKey` 和 `indentColumn`）。
 - 支持复杂表头和合并单元格（通过 `columns` 配置）。
 
-#### `export_tables_xlsx(sheets, filename?, progress_callback?)`
+#### `export_tables_xlsx(sheets, filename?, progress_callback?, strict_progress_callback?, header_style?, cell_style?)`
 导出多 Sheet Excel。
 - `sheets`: 工作表配置数组，每个元素包含以下字段：
   - `tableId`: `string`，要导出的表格元素 ID
@@ -73,25 +74,36 @@ export_table("my-table-id", "report.xlsx", ExportFormat.Xlsx, false, (progress) 
   - `excludeHidden`: `boolean`（可选），是否排除隐藏行列，默认为 false
 - `filename`: `string`（可选），导出文件名
 - `progress_callback`: `Function(progress: number)`（可选），进度回调函数
+- `strict_progress_callback`: `boolean`（可选），是否启用严格进度回调模式，默认 false
+- `header_style`: `CellStyle`（可选），全局表头样式
+- `cell_style`: `CellStyle`（可选），全局数据单元格样式
 
-#### `export_table_to_csv_batch(table_id, tbody_id?, filename?, batch_size?, exclude_hidden?, progress_callback?, with_bom?)`
+#### `export_table_to_csv_batch(table_id, tbody_id?, filename?, batch_size?, exclude_hidden?, progress_callback?, with_bom?, strict_progress_callback?)`
 异步分批导出 CSV，适用于大数据量（> 10k 行）。
 - `table_id`: `string`，表格元素 ID
-- `tbody_id`: `string`（可选），外部 tbody 元素 ID（用于虚拟滚动场景）
-- `filename`: `string`（可选），导出文件名
+- `tbody_id`: `string`（可选），外部 tbody 元素 ID（不得位于 `table_id` 表格内部；内部 tbody 传 `undefined`）
+- `filename`: `string`（可选），导出文件名（默认 `"table_export.csv"`）
 - `batch_size`: `number`（可选），每批处理行数，默认 1000
 - `exclude_hidden`: `boolean`（可选），是否排除隐藏行列，默认 false
 - `progress_callback`: `Function(progress: number)`（可选），进度回调函数
 - `with_bom`: `boolean`（可选），是否添加 UTF-8 BOM，默认 false
+- `strict_progress_callback`: `boolean`（可选），是否启用严格进度回调模式，默认 false
 
-#### `export_table_to_xlsx_batch(table_id, tbody_id?, filename?, batch_size?, exclude_hidden?, progress_callback?)`
+#### `export_table_to_xlsx_batch(table_id, tbody_id?, filename?, batch_size?, exclude_hidden?, progress_callback?, strict_progress_callback?, header_style?, cell_style?)`
 异步分批导出 XLSX，适用于大数据量（> 10k 行）。
-- 参数同 `export_table_to_csv_batch`，但不支持 `with_bom` 参数
+- `table_id` / `tbody_id` / `filename` / `batch_size` / `exclude_hidden` / `progress_callback` / `strict_progress_callback`: 同 `export_table_to_csv_batch`（不支持 `with_bom`，默认文件名 `"table_export.xlsx"`）
+- `header_style`: `CellStyle`（可选），全局表头样式
+- `cell_style`: `CellStyle`（可选），全局数据单元格样式
 
-#### `export_tables_to_xlsx_batch(sheets, filename?, batch_size?, progress_callback?)`
+#### `export_tables_to_xlsx_batch(sheets, filename?, batch_size?, progress_callback?, strict_progress_callback?, header_style?, cell_style?)`
 多工作表分批异步导出 XLSX。
-- `sheets`: 工作表配置数组，同 `export_tables_xlsx`
-- 其他参数同 `export_table_to_xlsx_batch`
+- `sheets`: `BatchSheetConfig[]` 工作表配置数组，每个元素包含 `{ tableId: string, tbodyId?: string, sheetName?: string, excludeHidden?: boolean }`（`tbodyId` 仅用于表格外部独立 `<tbody>`）
+- `filename`: `string`（可选），导出文件名（默认 `"table_export.xlsx"`）
+- `batch_size`: `number`（可选），每批处理行数，默认 1000
+- `progress_callback`: `Function(progress: number)`（可选），进度回调函数
+- `strict_progress_callback`: `boolean`（可选），是否启用严格进度回调模式，默认 false
+- `header_style`: `CellStyle`（可选），全局表头样式
+- `cell_style`: `CellStyle`（可选），全局数据单元格样式
 
 #### `generate_data_bytes(data, options?)`
 与 `export_data` 功能相同，但返回文件字节（`Uint8Array`）而不触发下载。专为 Web Worker 场景设计。
@@ -99,30 +111,40 @@ export_table("my-table-id", "report.xlsx", ExportFormat.Xlsx, false, (progress) 
 - 返回 `Uint8Array`。
 
 #### `export_data_streaming(data, options?)`
-异步流式导出 JavaScript 数据为 CSV 文件（降低内存峰值）。
+异步流式导出 JavaScript 数据为 CSV 文件。
 - `data`: JS 数组（二维数组或对象数组），参数同 `export_data`。
 - `options`: 配置对象，继承 `export_data` 所有选项，额外支持：
-  - `chunkSize`: `number`（可选），每个分块行数，默认 5000
-- 采用分块 Blob 拼接策略，Rust 侧内存峰值仅为一个分块大小。
+  - `chunkSize`: `number`（可选），每个分块行数，默认 5000（最小 1）
+- 按块异步提取与编码 CSV，在块间让出主线程并降低单次编码缓冲峰值，最终拼接为下载 Blob（默认文件名 `"streaming_export.csv"`）。
 - 当 `format=Xlsx` 时自动回退到 `export_data` 同步逻辑（XLSX 不支持流式）。
 - 返回 `Promise<void>`。
 
 #### `parseExcelToHtml(data, options?)`
 解析 Excel 文件并返回 HTML Table 字符串，保留原始样式（字体/颜色/边框/合并单元格/主题色）。
 - `data`: `Uint8Array`，Excel 文件二进制数据（支持 xlsx/xls）。
-- `options`: 预览配置对象（可选）。
-  - `sheetIndex`: `number`（可选），工作表索引，默认 0
-  - `maxRows`: `number`（可选），最大渲染行数
-  - `maxCols`: `number`（可选），最大渲染列数
-  - `trimEmpty`: `boolean`（可选），是否裁剪尾部空白行列，默认 false
-  - `skipHidden`: `boolean`（可选），是否跳过隐藏工作表，默认 true
+- `options`: `PreviewOptions` 预览配置对象（可选）。
+  - `sheetIndex`: `number`（可选），工作表索引（原始工作簿 0-based 索引，未指定时自动选首个可见表）
+  - `sheetName`: `string`（可选），按名称指定工作表（优先于 `sheetIndex`）
+  - `maxRows`: `number`（可选），最大渲染可见行数（最小 1，上限 `<= 100000`）
+  - `maxCols`: `number`（可选），最大渲染可见列数（最小 1，上限 `<= 16384`）
+  - `includeStyles`: `boolean`（可选），是否输出内联 CSS 样式，默认 `true`
+  - `trimEmpty`: `boolean`（可选），是否裁剪尾部空白行列，默认 `true`
+  - `skipHidden`: `boolean`（可选），是否跳过隐藏工作表，默认 `true`
 - 返回 `string`（HTML Table 字符串）。
 
 #### `parseExcelToJson(data, options?)`
 解析 Excel 文件并返回结构化 JSON 数据。
 - `data`: `Uint8Array`，Excel 文件二进制数据。
-- `options`: 同 `parseExcelToHtml`。
-- 返回 `ParsedWorkbook`（包含 sheets 数组，每个 sheet 含 rows、merges、rowCount、colCount）。
+- `options`: 同 `parseExcelToHtml`（`PreviewOptions`）。
+- 返回 `ParsedWorkbook`：
+  - `activeSheet: number` — 活动工作表索引
+  - `sheets: ParsedSheet[]` — 每个 sheet 包含：
+    - `name: string`
+    - `rows: { height?: number; cells: ({ value: string; style?: string; colSpan?: number; rowSpan?: number } | null)[] }[]`
+    - `colWidths: number[]`
+    - `mergedCells: { startRow: number; startCol: number; endRow: number; endCol: number }[]`
+    - `truncated?: boolean`
+    - `isXls?: boolean`
 
 #### `getExcelSheetList(data)`
 获取 Excel 文件的工作表列表信息。
@@ -149,7 +171,7 @@ export_table("my-table-id", "report.xlsx", ExportFormat.Xlsx, false, (progress) 
 - `align`: "left" | "center" | "right" — 水平对齐
 - `verticalAlign`: "top" | "center" | "bottom" — 垂直对齐
 - `border`: boolean | { top?, bottom?, left?, right? } — 边框（true=四边细线，或分别指定 "thin"/"medium"/"thick"/"dashed"/"dotted"/"double"）
-- `numberFormat`: string — 数字格式（如 "#,##0.00"）
+- `numberFormat`: string — 数字格式元数据（注意：XLSX 单元格为防公式注入统一以纯文本写入，不会对文本格生效千分位数值格式）
 - `textWrap`: boolean — 自动换行
 
 #### 全局样式
@@ -176,40 +198,46 @@ import type { Column, ExportDataOptions } from '@bsg-export/types';
 
 ### `@bsg-export/react` — React 封装
 
-- `useExporter()` Hook：自动 WASM 初始化 + loading/progress/error 状态 + 类型安全导出方法
+- `useExporter()` Hook：自动 WASM 初始化 + loading/progress/error 状态 + 类型安全导出方法（`exportTable`、`exportData`、`exportDataStreaming`、`exportTablesXlsx`、`exportCsvBatch`、`exportXlsxBatch`、`exportTablesBatch`）
+- `useWorkerExporter()` Hook：Worker 线程导出
+- `useExcelPreview()` Hook + `<ExcelPreview>` 组件：Excel 在线预览与多 Sheet 切换
 - `<ExportButton>` 组件：开箱即用的导出按钮
 
 ```tsx
-import { useExporter, ExportFormat } from '@bsg-export/react';
+import { useExporter, useExcelPreview, ExcelPreview, ExportFormat } from '@bsg-export/react';
 
-const { initialized, loading, progress, exportTable } = useExporter();
+const { initialized, loading, progress, exportTable, exportDataStreaming } = useExporter();
 exportTable({ tableId: 'my-table', filename: '报表.xlsx', format: ExportFormat.Xlsx });
 ```
 
 ### `@bsg-export/vue` — Vue 3 封装
 
-- `useExporter()` Composable：ref 响应式状态 + 导出方法
+- `useExporter()` Composable：ref 响应式状态 + 导出方法（含 `exportDataStreaming`）
+- `useWorkerExporter()` Composable：Worker 线程导出
+- `useExcelPreview()` Composable + `<ExcelPreview>` 组件：Excel 在线预览（支持 `:state` 或扁平 props）
 - `<ExportButton>` 组件：支持插槽和事件
 
 ```vue
 <script setup>
-import { useExporter, ExportFormat } from '@bsg-export/vue';
-const { initialized, loading, progress, exportTable } = useExporter();
+import { useExporter, useExcelPreview, ExcelPreview, ExportFormat } from '@bsg-export/vue';
+const { initialized, loading, progress, exportTable, exportDataStreaming } = useExporter();
 </script>
 ```
 
-### `@bsg-export/svelte` — Svelte 封装（兼容 Svelte 4/5）
+### `@bsg-export/svelte` — Svelte 封装（兼容 Svelte 4/5，含 SSR 守卫）
 
-- `createExporter()` Store：writable/readable store + 导出方法
+- `createExporter()` Store：writable/readable store + 导出方法（含 `exportDataStreaming`）
 - `createWorkerExporter()` Worker Store：Worker 线程导出
-- `<ExportButton>` 组件：通过 `@bsg-export/svelte/ExportButton.svelte` 导入
+- `createExcelPreview()` Preview Store + `<ExcelPreview>` 组件：Excel 在线预览
+- `<ExportButton>` / `<ExcelPreview>` 组件：支持主入口或 `@bsg-export/svelte/ExportButton.svelte`、`@bsg-export/svelte/ExcelPreview.svelte` 导入
 
 ```svelte
 <script>
-import { createExporter, ExportFormat } from '@bsg-export/svelte';
+import { createExporter, createExcelPreview, ExportFormat } from '@bsg-export/svelte';
 import ExportButton from '@bsg-export/svelte/ExportButton.svelte';
+import ExcelPreview from '@bsg-export/svelte/ExcelPreview.svelte';
 
-const { initialized, loading, progress, exportTable } = createExporter();
+const { initialized, loading, progress, exportTable, exportDataStreaming } = createExporter();
 </script>
 
 <ExportButton tableId="my-table" filename="报表.xlsx" format={ExportFormat.Xlsx}>
@@ -219,20 +247,21 @@ const { initialized, loading, progress, exportTable } = createExporter();
 
 ### `@bsg-export/solid` — Solid.js 封装
 
-- `createExporter()` Primitive：createSignal 响应式状态 + 导出方法
+- `createExporter()` Primitive：createSignal 响应式状态 + 导出方法（含 `exportDataStreaming`）
 - `createWorkerExporter()` Worker Primitive：Worker 线程导出
+- `createExcelPreview()` Preview Primitive + `<ExcelPreview>` 组件：Excel 在线预览
 - `<ExportButton>` 组件：开箱即用
 
 ```tsx
-import { createExporter, ExportFormat } from '@bsg-export/solid';
+import { createExporter, createExcelPreview, ExcelPreview, ExportFormat } from '@bsg-export/solid';
 
-const { initialized, loading, progress, exportTable } = createExporter();
+const { initialized, loading, progress, exportTable, exportDataStreaming } = createExporter();
 exportTable({ tableId: 'my-table', filename: '报表.xlsx', format: ExportFormat.Xlsx });
 ```
 
 ### `@bsg-export/worker` — Web Worker 导出封装
 
-- `ExportWorker` 类：管理 Worker 生命周期、消息协议和文件下载
+- `ExportWorker` 类：管理 Worker 生命周期、消息协议、主线程文件名安全校验与文件下载
 - React: `useWorkerExporter()` Hook
 - Vue: `useWorkerExporter()` Composable
 - Svelte: `createWorkerExporter()` Store
@@ -248,11 +277,15 @@ worker.terminate();
 
 ## 开发指南
 
-- 构建: `wasm-pack build --target web`
-- 测试: `cargo test`
-- 构建子包: `just build-packages`
+- 构建: `wasm-pack build --target web`（或 `just build`）
+- 测试: `cargo test --locked`（或 `just test`）
+- 构建子包: `just build-packages`（顺序：`types -> worker -> react -> vue -> svelte -> solid`）
 
 ## 常见问题
 
-- **CSV 中文乱码**: 库会自动处理 BOM，通常 excel 打开正常。
-- **内存限制**: 受限于浏览器 WASM 内存限制（通常 2GB-4GB），超大数据建议分批或服务端处理，但本库已通过流式/分批处理极大优化了内存占用。
+- **CSV 中文乱码**: `withBom` 默认为 `false`，库不会自动写入 UTF-8 BOM。需要 Excel 直接打开中文不乱码时，请显式传入 `withBom: true`（`export_table` / `export_table_to_csv_batch` 的 `with_bom` 参数设为 `true`）。
+- **内存限制**: 受限于浏览器 WASM 内存限制（通常 2GB-4GB），超大数据建议分批或服务端处理；分批异步与流式导出可在块间让出主线程并降低单次编码缓冲峰值。
+
+## 许可证
+
+MIT + NO CLAUDE License (`MITNC-1.0`, `SPDX-License-Identifier: LicenseRef-MITNC-1.0`)。详见仓库根目录 `LICENSE` 文件。

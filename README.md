@@ -30,7 +30,7 @@
 - **🚀 极致性能**：Rust 原生速度 + WebAssembly 优化
 - **🔒 企业级安全**：内置文件名验证，防止路径遍历攻击
 - **📦 轻量级**：约 1.3MB 的 WASM 文件（Gzip 压缩后约 450KB）
-- **✅ 100% 测试覆盖**：190 个单元测试 + 47 个 E2E 测试确保代码质量
+- **✅ 高覆盖自动化测试**：Rust 原生单测 + WASM 回归测试 + Playwright 浏览器 E2E + 框架子包回归测试
 - **🏗️ 模块化架构**：清晰的模块设计，易于维护和扩展
 - **🌍 国际化支持**：完美支持中文、日文、韩文等 Unicode 字符
 - **💾 多格式导出**：支持 CSV 和 XLSX (Excel) 两种格式
@@ -39,12 +39,12 @@
 
 #### 🛡️ 安全性
 
-- **RAII 资源管理**：`UrlGuard` 自动清理 Blob URL
-- **文件名安全验证**：阻止路径遍历、危险字符等 10+ 种威胁
-- **全面错误处理**：所有函数返回 `Result<T, JsValue>`
+- **Blob URL 生命周期管理**：`UrlGuard` 保护 `click()` 前异常退出 + `schedule_url_revoke` 下载后延迟 10 秒释放，统一经 `trigger_bytes_download` / `trigger_blob_download` 处理
+- **文件名安全验证**：阻止路径遍历、危险字符、控制字符（含 Bidi 覆盖符）与 Windows 保留名等威胁
+- **全面错误处理**：公开 WASM API 返回 `Result<T, JsValue>`
 - **内存安全保证**：得益于 Rust 的所有权系统
 - **中文错误消息**：用户友好的错误提示
-- **公式注入防护**：自动转义 CSV/Excel 中的危险字符（=, +, -, @）
+- **公式注入防护**：CSV 自动转义前导 BOM/空白后的危险字符（`=`, `+`, `-`, `@`, `\t`, `\r`, `\n`）；XLSX 统一以纯文本写入，不求值公式
 
 #### 🚀 性能优化
 
@@ -64,9 +64,9 @@
 - **容器查找**：自动在容器元素中查找表格
 - **Web Worker 支持**：将导出计算移至 Worker 线程，避免主线程阻塞
 - **字节生成模式**：`generate_data_bytes` 支持仅生成文件字节而不触发下载，适用于 Worker 场景
-- **流式 CSV 导出**：`export_data_streaming` 分块写入降低内存峰值，适合超大数据集
+- **流式 CSV 导出**：`export_data_streaming` 按块异步提取与编码，让出主线程并降低单次编码缓冲峰值，适合超大数据集
 - **冻结窗格**：XLSX 导出自动冻结表头行，支持自定义冻结行/列数
-- **Excel 样式定制**：三级样式体系（全局→列级→单元格），支持字体、颜色、边框、背景色、对齐、数字格式等
+- **Excel 样式定制**：三级样式体系（全局→列级→单元格），支持字体、字号、颜色、边框、背景色、对齐、自动换行与列宽（XLSX 统一按纯文本写入防公式注入）
 - **Excel 在线预览**：基于 calamine 在 WASM 侧解析 xlsx/xls 文件，渲染为 HTML `<table>` 保留原始样式，支持双输出（HTML 直出 + JSON 结构化数据）
 
 ## 🚀 快速开始
@@ -218,14 +218,16 @@ export_table("large-table", "报表.xlsx", ExportFormat.Xlsx, true, (progress) =
 ```javascript
 import { export_table_to_csv_batch } from "belobog-stellar-grid";
 
-// 基本用法 - 处理 10,000+ 行数据
-await export_table_to_csv_batch("huge-table", "大数据.csv");
+// 基本用法 - 处理 10,000+ 行数据（第 2 个参数为外置 tbodyId，内部 tbody 传 undefined）
+await export_table_to_csv_batch("huge-table", undefined, "大数据.csv");
 
 // 高级用法 - 自定义配置
 await export_table_to_csv_batch(
   "huge-table",
+  undefined, // 外置 tbodyId（无外置 tbody 时传 undefined）
   "百万数据.csv",
   1000, // 每批处理 1000 行
+  false, // 不排除隐藏行列
   (progress) => {
     console.log(`进度: ${Math.round(progress)}%`);
   },
@@ -267,7 +269,7 @@ try {
 | cdn-export.html            | ![简单](https://img.shields.io/badge/难度-简单-green)  | CDN 引入（无构建工具）示例                     |
 | worker-export.html         | ![高级](https://img.shields.io/badge/难度-高级-red)    | Web Worker 导出（避免主线程阻塞）示例          |
 | virtual-scroll-export.html | ![高级](https://img.shields.io/badge/难度-高级-red)    | 虚拟滚动导出（百万级数据）示例                 |
-| streaming-export.html      | ![高级](https://img.shields.io/badge/难度-高级-red)    | 流式 CSV 导出（分块 Blob 降低内存峰值）示例    |
+| streaming-export.html      | ![高级](https://img.shields.io/badge/难度-高级-red)    | 流式 CSV 导出（分块异步提取编码、让出主线程）示例 |
 | excel-preview.html         | ![中等](https://img.shields.io/badge/难度-中等-yellow) | Excel 在线预览（解析 xlsx/xls 渲染为表格）示例 |
 | benchmark.html             | ![高级](https://img.shields.io/badge/难度-高级-red)    | 性能基准测试（E2E Benchmark）                  |
 
@@ -361,8 +363,15 @@ sheets.forEach((s) => console.log(`${s.name} (${s.rows}×${s.cols})${s.hidden ? 
 // React
 import { useExcelPreview, ExcelPreview } from "@bsg-export/react";
 
-// Vue
+// Vue 3
 import { useExcelPreview, ExcelPreview } from "@bsg-export/vue";
+
+// Svelte
+import { createExcelPreview } from "@bsg-export/svelte";
+import ExcelPreview from "@bsg-export/svelte/ExcelPreview.svelte";
+
+// Solid.js
+import { createExcelPreview, ExcelPreview } from "@bsg-export/solid";
 ```
 
 ---
@@ -377,11 +386,12 @@ import { useExcelPreview, ExcelPreview } from "@bsg-export/vue";
 
 ### 环境要求
 
-| 工具      | 版本要求    |
-| --------- | ----------- |
-| Rust      | 1.85.0+     |
-| wasm-pack | latest      |
-| Node.js   | 16+（可选） |
+| 工具      | 版本要求               |
+| --------- | ---------------------- |
+| Rust      | 1.85.0+                |
+| wasm-pack | latest                 |
+| Node.js   | 22+（E2E 与子包开发）  |
+| pnpm      | 10+（E2E 与子包开发）  |
 
 **安装工具**：
 
@@ -402,18 +412,18 @@ cargo install wasm-pack
 wasm-pack build --target web
 
 # 运行单元测试
-cargo test
+cargo test --locked
 
 # 运行性能基准测试
-cargo bench --bench export_benchmarks
+cargo bench --locked --bench export_benchmarks
 
 # 运行 E2E 测试（需先构建 WASM）
-cd e2e && npm install && npx playwright install chromium && npx playwright test
+pnpm --dir e2e install --frozen-lockfile && pnpm --dir e2e exec playwright install chromium && just e2e
 
 # 代码检查
 cargo check
 cargo fmt
-cargo clippy
+cargo clippy --locked --all-targets -- -D warnings
 
 # 运行示例
 basic-http-server .
@@ -494,30 +504,32 @@ just publish latest    # 发布稳定版
 just publish beta      # 发布 beta 版
 
 # 5. 构建并发布子包
-just build-packages      # 构建 types/react/vue
+just build-packages      # 按依赖顺序构建 6 个子包 (types/worker/react/vue/svelte/solid)
 just publish-packages    # 发布到 npm（默认 latest tag）
 ```
 
 #### 子包说明
 
-| 子包                 | 说明                          | 依赖                |
-| -------------------- | ----------------------------- | ------------------- |
-| `@bsg-export/types`  | 严格 TypeScript 类型定义      | 无                  |
-| `@bsg-export/react`  | React Hook + 组件封装         | `@bsg-export/types` |
-| `@bsg-export/vue`    | Vue 3 Composable + 组件封装   | `@bsg-export/types` |
-| `@bsg-export/svelte` | Svelte Store 封装 + 组件      | `@bsg-export/types` |
-| `@bsg-export/solid`  | Solid.js Primitive + 组件封装 | `@bsg-export/types` |
-| `@bsg-export/worker` | Web Worker 导出封装           | `@bsg-export/types` |
+| 子包                 | 说明                                     | 内部依赖                              |
+| -------------------- | ---------------------------------------- | ------------------------------------- |
+| `@bsg-export/types`  | 严格 TypeScript 类型定义（零运行时）     | 无                                    |
+| `@bsg-export/worker` | Web Worker 导出封装                      | `@bsg-export/types`                   |
+| `@bsg-export/react`  | React Hook + 组件 + Excel 预览封装       | `@bsg-export/types`、`@bsg-export/worker` |
+| `@bsg-export/vue`    | Vue 3 Composable + 组件 + Excel 预览封装 | `@bsg-export/types`、`@bsg-export/worker` |
+| `@bsg-export/svelte` | Svelte Store + 组件 + Excel 预览封装     | `@bsg-export/types`、`@bsg-export/worker` |
+| `@bsg-export/solid`  | Solid.js Primitive + 组件 + Excel 预览封装 | `@bsg-export/types`、`@bsg-export/worker` |
 
-> 子包版本号在 `just bump` 时会自动与主包同步。
+> 子包版本号与 `peerDependencies["belobog-stellar-grid"]` 在 `just bump` 时会自动与主包同步。
 
 #### 其他命令
 
 ```bash
 just info       # 查看当前版本
-just test       # 运行测试
+just test       # 运行原生单元测试
+just test-wasm  # 运行 Node WASM 回归测试
+just test-dom   # 运行 Headless Chrome DOM 回归测试
 just build      # 构建 WASM
-just optimize   # 优化 WASM 文件大小
+just optimize   # 使用 wasm-opt -Oz 优化 WASM 文件大小
 just e2e        # 运行 E2E 测试（Playwright）
 ```
 
@@ -525,65 +537,72 @@ just e2e        # 运行 E2E 测试（Playwright）
 
 ```
 belobog-stellar-grid/
-├── src/                    # 源代码（8,500+ 行 Rust）
-│   ├── lib.rs             # 主入口（仅模块声明和重导出）
-│   ├── validation.rs      # 文件名验证（含 1 个内联测试）
-│   ├── resource.rs        # RAII 资源管理（UrlGuard）
-│   ├── core/              # 核心导出模块组
-│   │   ├── mod.rs         # 统一 API 和协调
-│   │   ├── style.rs       # Excel 导出样式模块（三级样式体系，含 13 个内联测试）
-│   │   ├── table_extractor.rs  # 表格数据提取（DOM 解析）
-│   │   ├── data_export.rs # 数据导出（嵌套表头、数据合并、树形数据，含 29 个内联测试）
-│   │   ├── export_csv.rs  # CSV 导出
-│   │   ├── export_xlsx.rs # XLSX 导出（合并单元格、冻结窗格、样式）
-│   │   ├── excel_reader.rs # Excel 解析核心（calamine + zip 样式 + 隐藏 Sheet，含 23 个内联测试）
-│   │   ├── excel_style.rs # OOXML 样式 → CSS 映射引擎（含 12 个内联测试）
-│   │   └── html_builder.rs # HTML Table 拼装器（含 8 个内联测试）
-│   ├── batch_export.rs    # 异步分批导出（CSV）
-│   ├── batch_export_xlsx.rs # 异步分批导出（XLSX）
-│   ├── streaming_export.rs # 流式 CSV 导出（分块写入 + Blob 拼接）
-│   └── utils.rs           # 调试工具（含 2 个内联测试）
-├── tests/                 # 集成测试目录（120 个测试）
-│   ├── lib_tests.rs       # 基础功能测试（41 个）
-│   ├── test_data_export.rs # 数据导出测试（34 个）
-│   ├── test_streaming_export.rs # 流式导出测试（26 个）
-│   ├── test_excel_preview.rs # Excel 预览测试（4 个）
-│   ├── test_resource.rs   # RAII 资源测试（8 个）
-│   ├── test_unified_api.rs # 统一 API 测试（4 个）
-│   └── test_security.rs   # 安全/CSV注入测试（3 个）
-├── benches/               # 性能基准测试（Criterion）
-│   └── export_benchmarks.rs # CSV/XLSX 生成 + CSV 注入转义 Benchmark
-├── e2e/                   # E2E 测试目录（Playwright，47 个测试）
-│   ├── playwright.config.ts # Playwright 配置
-│   └── tests/             # E2E 测试用例
-│       ├── basic-export.spec.ts      # 基础导出测试（7 个）
-│       ├── array-export.spec.ts      # 数组导出测试（9 个）
-│       ├── style-export.spec.ts      # 样式导出测试（7 个）
-│       ├── container-export.spec.ts  # 容器导出测试（5 个）
-│       ├── multi-sheet-export.spec.ts # 多工作表测试（3 个）
-│       ├── tree-export.spec.ts       # 树形数据测试（7 个）
-│       ├── wasm-init.spec.ts         # WASM 初始化测试（3 个）
-│       └── benchmark.spec.ts        # 性能基准测试（6 个）
-├── examples/              # 原生 HTML 示例目录（14 个示例）
-├── packages/              # 框架集成子包
-│   ├── types/             # @bsg-export/types - 严格 TypeScript 类型定义
-│   ├── react/             # @bsg-export/react - React Hook + 组件 + Excel 预览
-│   │   └── examples/      # Rsbuild + React 示例项目
-│   ├── vue/               # @bsg-export/vue - Vue 3 Composable + 组件 + Excel 预览
-│   │   └── examples/      # Rsbuild + Vue 3 示例项目
-│   ├── svelte/            # @bsg-export/svelte - Svelte Store 封装 + 组件
-│   │   └── examples/      # Rsbuild + Svelte 5 示例项目
-│   ├── solid/             # @bsg-export/solid - Solid.js Primitive + 组件
-│   │   └── examples/      # Rsbuild + Solid.js 示例项目
-│   └── worker/            # @bsg-export/worker - Web Worker 导出封装
-│       └── examples/      # Rsbuild + React Worker 示例项目
-├── pkg/                   # WASM 包输出
-├── API.md                 # API 详细文档
-├── CHANGELOG.md           # 更新日志
-├── CLAUDE.md              # AI 辅助开发指南
-├── llms.txt               # LLM 上下文文档
-├── justfile               # Just 命令配置
-└── README.md             # 项目文档
+├── src/                        # Rust/WASM 核心源码
+│   ├── lib.rs                  # 主入口（仅模块声明和重导出）
+│   ├── validation.rs           # 文件名安全校验（validate_filename / prepare_download_filename）
+│   ├── resource.rs             # Blob URL 生命周期与统一下载入口（UrlGuard / schedule_url_revoke）
+│   ├── core/                   # 核心导出与 Excel 预览模块组
+│   │   ├── mod.rs              # 统一 WASM API 入口与协调（含选项解析）
+│   │   ├── style/              # Excel 导出样式模块（三级样式体系）
+│   │   ├── table_extractor/    # DOM 表格数据提取与隐藏行列/合并处理
+│   │   ├── data_export/        # 纯数据导出（嵌套表头、数据合并、树形数据）
+│   │   ├── export_csv.rs       # CSV 编码与下载
+│   │   ├── export_xlsx.rs      # XLSX 生成（合并单元格、冻结窗格、样式、纯文本写入）
+│   │   ├── excel_preflight/    # ZIP / OOXML 解压体积与坐标面积安全预检
+│   │   ├── excel_reader/       # Excel 解析核心（calamine 数据 + zip 维度 + 条件格式）
+│   │   ├── excel_style/        # OOXML 样式 → CSS 映射引擎（主题色/数字格式/dxf）
+│   │   └── html_builder/       # HTML Table 拼装器（合并单元格 + XSS 净化）
+│   ├── batch_export.rs         # 异步分批导出（CSV）
+│   ├── batch_export_xlsx.rs    # 异步分批导出（XLSX 单表与多表）
+│   ├── streaming_export.rs     # 流式 CSV 导出（分块异步提取编码 + Blob 拼接）
+│   └── utils.rs                # 通用工具（CSV 注入转义、进度回调、事件循环让出）
+├── tests/                      # 集成与 WASM 回归测试目录
+│   ├── lib_tests.rs            # 基础功能测试
+│   ├── test_data_export.rs     # 纯数据导出测试
+│   ├── test_streaming_export.rs # 流式导出测试
+│   ├── test_excel_preview.rs   # Excel 预览与预检安全测试
+│   ├── test_resource.rs        # 资源管理测试
+│   ├── test_unified_api.rs     # 统一 API 测试
+│   ├── test_security.rs        # 安全/CSV 注入测试
+│   ├── test_data_regressions.rs    # WASM JS 数据回归测试
+│   ├── test_options_regressions.rs # WASM 选项校验回归测试
+│   └── test_dom_regressions.rs     # 真实浏览器 DOM 回归测试
+├── benches/                    # 性能基准测试（Criterion）
+│   └── export_benchmarks.rs    # CSV/XLSX 生成 + CSV 注入转义 Benchmark
+├── e2e/                        # E2E 测试目录（Playwright）
+│   ├── playwright.config.ts    # Playwright 配置
+│   └── tests/                  # E2E 测试用例
+│       ├── basic-export.spec.ts       # 基础导出测试
+│       ├── array-export.spec.ts       # 数组导出测试
+│       ├── style-export.spec.ts       # 样式导出与 styles.xml 校验测试
+│       ├── container-export.spec.ts   # 容器导出测试
+│       ├── multi-sheet-export.spec.ts # 多工作表导出测试
+│       ├── tree-export.spec.ts        # 树形数据导出测试
+│       ├── example-regressions.spec.ts # 示例回归测试（流式/Worker/进度条/虚拟滚动/预览等）
+│       ├── wasm-init.spec.ts          # 全示例 WASM 初始化与 CDN 路径测试
+│       └── benchmark.spec.ts          # 性能基准测试
+├── examples/                   # 原生 HTML 示例目录（14 个示例 + 导航页）
+├── packages/                   # 框架集成子包与发布脚本
+│   ├── types/                  # @bsg-export/types - 严格 TypeScript 类型定义
+│   ├── worker/                 # @bsg-export/worker - Web Worker 导出封装
+│   │   └── examples/           # Rsbuild + React Worker 示例项目
+│   ├── react/                  # @bsg-export/react - React Hook + 组件 + Excel 预览
+│   │   └── examples/           # Rsbuild + React 示例项目
+│   ├── vue/                    # @bsg-export/vue - Vue 3 Composable + 组件 + Excel 预览
+│   │   └── examples/           # Rsbuild + Vue 3 示例项目
+│   ├── svelte/                 # @bsg-export/svelte - Svelte Store + 组件 + Excel 预览
+│   │   └── examples/           # Rsbuild + Svelte 5 示例项目
+│   ├── solid/                  # @bsg-export/solid - Solid.js Primitive + 组件 + Excel 预览
+│   │   └── examples/           # Rsbuild + Solid.js 示例项目
+│   └── scripts/                # 子包发布准备脚本与框架回归测试
+├── memory-bank/                # 项目长期记忆与领域规范
+├── pkg/                        # WASM 构建产物（生成目录，勿手改）
+├── AGENTS.md                   # 仓库协作与开发规范
+├── API.md                      # API 详细文档
+├── CHANGELOG.md                # 更新日志
+├── llms.txt                    # LLM 上下文文档
+├── justfile                    # Just 命令配置
+└── README.md                   # 项目文档
 ```
 
 ---
@@ -603,7 +622,7 @@ belobog-stellar-grid/
 | 纯数据 XLSX（1000行×10列）   | ~25ms  | 24~27ms |
 | 树形 XLSX（~584节点）        | ~7ms   | 7~7ms   |
 
-运行 Benchmark：`cargo bench` (Rust) 或 `cd e2e && npx playwright test tests/benchmark.spec.ts` (E2E)
+运行 Benchmark：`cargo bench --locked` (Rust) 或 `pnpm --dir e2e exec playwright test tests/benchmark.spec.ts` (E2E)
 
 > **📈 历史趋势图表**：[https://kurisu994.github.io/belobog-stellar-grid/dev/bench/](https://kurisu994.github.io/belobog-stellar-grid/dev/bench/)
 

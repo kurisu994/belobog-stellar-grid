@@ -15,21 +15,19 @@ paths:
 
 | 层 | 位置 | 运行器 | 覆盖内容 |
 | -- | ---- | ------ | -------- |
-| 原生单元 / 集成 | `src/` 内 `#[cfg(test)]`、`tests/*.rs` | `cargo test` | 纯逻辑、边界、安全校验 |
-| WASM 单元 | `tests/*.rs` 中的 wasm32 块 | `wasm-bindgen-test-runner` | `JsValue` / DOM 相关 |
-| 浏览器 E2E | `e2e/tests/*.spec.ts` | Playwright（Chromium） | 真实下载、示例页面行为 |
+| 原生单元 / 集成 | `src/` 内子模块 `tests.rs` / `#[cfg(test)]`、`tests/*.rs` | `cargo test --locked` | 纯逻辑、边界、安全校验、预检与 OOXML 解析 |
+| WASM 回归 | `tests/test_data_regressions.rs` / `test_options_regressions.rs` / `test_dom_regressions.rs` | `wasm-pack test --node` / `--headless --chrome` | 真实 `JsValue` / 选项校验 / 浏览器 DOM 提取 |
+| 子包脚本回归 | `packages/scripts/*.test.mjs` | `node --test` | 6 子包发布准备脚本、Worker 下载校验、四大框架回归 |
+| 浏览器 E2E | `e2e/tests/*.spec.ts` | Playwright（Chromium） | 真实下载内容校验、样式 XML、流式/Worker/预览示例回归 |
 | 基准 | `benches/export_benchmarks.rs` | Criterion | 导出吞吐与体积 |
-
-当前基线：**218 个 Rust 单元/集成测试全部通过**（`cargo test`）。
 
 ## 命名与组织
 
 - 集成测试文件：`test_<领域>.rs`（放 `tests/`）
 - 测试函数：`test_<模块>_<函数>_<场景>`
-- 现有文件：`test_data_export.rs` / `test_excel_preview.rs` / `test_resource.rs` /
-  `test_security.rs` / `test_streaming_export.rs` / `test_unified_api.rs` / `lib_tests.rs`
-- E2E 用例：`array-export` / `basic-export` / `benchmark` / `container-export` /
-  `multi-sheet-export` / `style-export` / `tree-export` / `wasm-init`
+- 现有 Rust 测试文件：`lib_tests.rs` / `test_data_export.rs` / `test_excel_preview.rs` / `test_resource.rs` / `test_security.rs` / `test_streaming_export.rs` / `test_unified_api.rs` / `test_data_regressions.rs` / `test_options_regressions.rs` / `test_dom_regressions.rs`
+- E2E 用例：`array-export` / `basic-export` / `benchmark` / `container-export` / `example-regressions` / `multi-sheet-export` / `style-export` / `tree-export` / `wasm-init`
+- 禁止用硬编码 `waitForTimeout(...)` 充当 WASM/DOM 就绪等待，统一使用确定性的 DOM 状态或初始化日志断言
 
 ## 硬性要求
 
@@ -44,14 +42,17 @@ paths:
 
 | 命令 | 作用 |
 | ---- | ---- |
-| `cargo test` / `just test` | 原生单元与集成测试（默认入口） |
+| `cargo test --locked` / `just test` | 原生单元与集成测试（默认入口） |
 | `cargo test --test test_security` | 定向跑某个集成测试文件 |
 | `cargo test test_flatten_tree` | 定向跑某个测试函数 |
-| `cargo check --target wasm32-unknown-unknown` | 验证 wasm 目标可编译 |
+| `just test-wasm` | Node 下运行真实 JS 数据与选项 WASM 回归测试 |
+| `just test-dom` | Headless Chrome 下运行真实 DOM WASM 回归测试 |
+| `cargo test --locked --target wasm32-unknown-unknown --no-run` | 验证 wasm32 测试目标可编译 |
+| `node --test packages/scripts/*.test.mjs` | 子包发布准备与四大框架回归测试 |
 | `just e2e` | 先 `just build` 再跑 Playwright（Chromium） |
 | `just e2e-headed` | 同上，带浏览器界面 |
-| `cargo bench --bench export_benchmarks` | Criterion 基准（native only） |
+| `cargo bench --locked --bench export_benchmarks` | Criterion 基准（native only） |
 
-E2E 依赖：Node.js 22、pnpm、Playwright、`basic-http-server`。
+E2E 依赖：Node.js 22+、pnpm 10+、Playwright、`basic-http-server`。
 
 > 构建、发布与 CI 流程见 `14-build-release.md`。
