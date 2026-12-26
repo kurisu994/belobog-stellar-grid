@@ -20,7 +20,10 @@ import type { ExcelPreviewState } from './useExcelPreview';
 
 /** ExcelPreview 组件属性 */
 export interface ExcelPreviewProps {
-  /** 预览状态（来自 useExcelPreview） */
+  /**
+   * 预览状态（来自 useExcelPreview）。
+   * 注意：`state.html` 仅限传入 `parseExcelToHtml` 生成的安全 HTML，请勿传入不受信任的原始 HTML。
+   */
   state: ExcelPreviewState;
   /** 切换 Sheet 回调 */
   onSheetChange?: (index: number) => void;
@@ -44,17 +47,23 @@ export const ExcelPreview: React.FC<ExcelPreviewProps> = ({
     return <div className={className} style={style}>加载中...</div>;
   }
 
-  if (state.error) {
-    return <div className={className} style={{ color: 'red', ...style }}>{state.error}</div>;
-  }
-
   if (!state.html) {
+    if (state.error) {
+      return <div className={className} style={{ color: 'red', ...style }}>{state.error}</div>;
+    }
     return null;
   }
 
   return (
     <div className={className} style={style}>
-      {/* 表格预览区域 */}
+      {/* 后续操作（如 getJsonData）出错时保留表格视图并提示错误 */}
+      {state.error && (
+        <div role="alert" style={{ color: 'red', marginBottom: '8px' }}>
+          {state.error}
+        </div>
+      )}
+
+      {/* 表格预览区域（仅限渲染 parseExcelToHtml 输出） */}
       <div
         style={{
           overflow: 'auto',
@@ -76,7 +85,8 @@ export const ExcelPreview: React.FC<ExcelPreviewProps> = ({
         }}>
           {state.sheets.map((sheet, index) => (
             <button
-              key={sheet.name}
+              key={sheet.index}
+              type="button"
               onClick={() => onSheetChange?.(index)}
               style={{
                 padding: '4px 12px',

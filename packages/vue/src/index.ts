@@ -18,16 +18,22 @@ export type {
 // 组件
 export { default as ExportButton } from './ExportButton.vue';
 export { default as ExcelPreview } from './ExcelPreview.vue';
+export type { ExportButtonProps } from './ExportButton.vue';
+export type { ExcelPreviewProps, ExcelPreviewStateInput } from './ExcelPreview.vue';
 
 // 重导出类型（方便用户不用额外安装 @bsg-export/types）
 export type {
   Column,
+  CellStyle,
+  BorderSides,
+  BorderLineStyle,
   MergeCellValue,
   CellValue,
   MergeableCellValue,
   DataRow,
   TreeDataRow,
   ExportDataOptions,
+  ExportStreamingOptions,
   SheetConfig,
   BatchSheetConfig,
   ProgressCallback,
@@ -44,5 +50,7 @@ export type {
   ParsedCell,
   MergeRegion,
 } from '@bsg-export/types';
+
+export type { ExportWorkerOptions } from '@bsg-export/worker';
 
 export { ExportFormat } from '@bsg-export/types';

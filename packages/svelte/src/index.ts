@@ -18,19 +18,25 @@ export type { WorkerExporterStore } from './create-worker-exporter';
 export { createExcelPreview } from './create-excel-preview';
 export type { CreateExcelPreviewOptions, ExcelPreviewStore } from './create-excel-preview';
 
-// 组件类型（组件本身通过子路径导入，如 '@bsg-export/svelte/ExportButton.svelte'）
+// 组件与组件类型
+export { default as ExportButton } from './ExportButton.svelte';
+export { default as ExcelPreview } from './ExcelPreview.svelte';
 export type { ExportButtonProps } from './ExportButton.svelte';
 export type { ExcelPreviewProps, ExcelPreviewEvents } from './ExcelPreview.svelte';
 
 // 重导出类型（方便用户不用额外安装 @bsg-export/types）
 export type {
   Column,
+  CellStyle,
+  BorderSides,
+  BorderLineStyle,
   MergeCellValue,
   CellValue,
   MergeableCellValue,
   DataRow,
   TreeDataRow,
   ExportDataOptions,
+  ExportStreamingOptions,
   SheetConfig,
   BatchSheetConfig,
   ProgressCallback,
@@ -48,5 +54,7 @@ export type {
   ParsedCell,
   MergeRegion,
 } from '@bsg-export/types';
+
+export type { ExportWorkerOptions } from '@bsg-export/worker';
 
 export { ExportFormat } from '@bsg-export/types';

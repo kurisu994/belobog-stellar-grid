@@ -12,7 +12,8 @@
     "skipLibCheck": true,
     "paths": {
       "belobog-stellar-grid": ["../../pkg/belobog_stellar_grid.d.ts"],
-      "@bsg-export/types": ["../types/dist/index.d.ts"]
+      "@bsg-export/types": ["../types/dist/index.d.ts"],
+      "@bsg-export/worker": ["../worker/dist/index.d.ts"]
     }
   },
   "include": [

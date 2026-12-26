@@ -11,9 +11,12 @@ importers:
       '@bsg-export/types':
         specifier: file:../types
         version: file:../types
+      '@bsg-export/worker':
+        specifier: file:../worker
+        version: file:../worker(belobog-stellar-grid@1.1.10)
       belobog-stellar-grid:
-        specifier: '>=1.0.0'
-        version: 1.0.7
+        specifier: '>=1.1.10'
+        version: 1.1.10
     devDependencies:
       '@types/react':
         specifier: ^19.2.14
@@ -30,11 +33,16 @@ packages:
   '@bsg-export/types@file:../types':
     resolution: {directory: ../types, type: directory}
 
+  '@bsg-export/worker@file:../worker':
+    resolution: {directory: ../worker, type: directory}
+    peerDependencies:
+      belobog-stellar-grid: '>=1.1.10'
+
   '@types/react@19.2.14':
     resolution: {integrity: sha512-ilcTH/UniCkMdtexkoCN0bI7pMcJDvmQFPvuPvmEaYA/NSfFTAgdUSLAoVjaRJm7+6PvcM+q1zYOwS4wTYMF9w==}
 
-  belobog-stellar-grid@1.0.7:
-    resolution: {integrity: sha512-hLWj4LBSATx6IezGnNo4qIxjzyCiDxZk/CogxgQSj/d/gtl/xu5c70MCwGc7Vt4aU0GquB6sBS9PR3nxMJMM5w==}
+  belobog-stellar-grid@1.1.10:
+    resolution: {integrity: sha512-m7fJk98rcrQtU5A3yByPkXpYv7wDJczDt/xfg6PNZAtA329fHUH34suX+mnK1vrjlfEPk38LIQLGBeQLy/oyEA==}
 
   csstype@3.2.3:
     resolution: {integrity: sha512-z1HGKcYy2xA8AGQfwrn0PAy+PB7X/GSj3UVJW9qKyn43xWa+gl5nXmU4qqLMRzWVLFC8KusUX8T/0kCiOYpAIQ==}
@@ -52,11 +60,16 @@ snapshots:
 
   '@bsg-export/types@file:../types': {}
 
+  '@bsg-export/worker@file:../worker(belobog-stellar-grid@1.1.10)':
+    dependencies:
+      '@bsg-export/types': file:../types
+      belobog-stellar-grid: 1.1.10
+
   '@types/react@19.2.14':
     dependencies:
       csstype: 3.2.3
 
-  belobog-stellar-grid@1.0.7: {}
+  belobog-stellar-grid@1.1.10: {}
 
   csstype@3.2.3: {}
 

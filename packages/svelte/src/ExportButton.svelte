@@ -2,12 +2,12 @@
   ExportButton - 开箱即用的导出按钮组件 (Svelte 4/5)
 
   自动管理 WASM 初始化、导出状态和进度显示。
+  默认使用 `type="button"` 防止在表单内误触发提交，并支持通过属性覆盖。
 
   @example
   ```svelte
   <script>
-  import ExportButton from '@bsg-export/svelte/ExportButton.svelte';
-  import { ExportFormat } from '@bsg-export/svelte';
+  import { ExportButton, ExportFormat } from '@bsg-export/svelte';
   </script>
 
   <ExportButton tableId="my-table" filename="报表.xlsx" format={ExportFormat.Xlsx}>
@@ -17,7 +17,7 @@
 -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import type { ExportFormat } from '@bsg-export/types';
+  import type { CellStyle, ExportFormat } from '@bsg-export/types';
   import { createExporter } from './create-exporter';
 
   /** 要导出的 HTML 表格元素的 ID */
@@ -30,6 +30,12 @@
   export let excludeHidden: boolean | undefined = undefined;
   /** 是否添加 UTF-8 BOM（仅 CSV 有效） */
   export let withBom: boolean | undefined = undefined;
+  /** 进度回调失败时是否中断导出 */
+  export let strictProgressCallback: boolean | undefined = undefined;
+  /** 全局表头样式（仅 XLSX 有效） */
+  export let headerStyle: CellStyle | undefined = undefined;
+  /** 全局数据行样式（仅 XLSX 有效） */
+  export let cellStyle: CellStyle | undefined = undefined;
   /** 是否禁用按钮 */
   export let disabled: boolean = false;
   /** 初始化中的提示文本 */
@@ -50,15 +56,33 @@
     store.destroy();
   });
 
-  // 监听错误并触发回调
-  $: if ($error && onExportError) {
-    onExportError($error);
+  // 独立辅助函数隔离回调引用，避免父组件传入内联回调在重渲染时重复触发 $:
+  // 且跳过首次挂载时的初始 progress=0
+  let prevProgress: number | undefined;
+  let prevError: Error | null = null;
+
+  function notifyProgress(val: number) {
+    if (prevProgress === undefined) {
+      prevProgress = val;
+      return;
+    }
+    if (val !== prevProgress) {
+      prevProgress = val;
+      onExportProgress?.(val);
+    }
   }
 
-  // 监听进度变化并触发回调
-  $: if (onExportProgress) {
-    onExportProgress($progress);
+  function notifyError(err: Error | null) {
+    if (err && err !== prevError) {
+      prevError = err;
+      onExportError?.(err);
+    } else if (!err) {
+      prevError = null;
+    }
   }
+
+  $: notifyError($error);
+  $: notifyProgress($progress);
 
   $: isDisabled = disabled || !$initialized || $loading;
 
@@ -76,6 +100,9 @@
       format,
       excludeHidden,
       withBom,
+      strictProgressCallback,
+      headerStyle,
+      cellStyle,
     });
 
     if (success && onExportSuccess) {
@@ -84,7 +111,7 @@
   }
 </script>
 
-<button disabled={isDisabled} on:click={handleClick} {...$$restProps}>
+<button type="button" {...$$restProps} disabled={isDisabled} on:click={handleClick}>
   {#if buttonText}
     {buttonText}
   {:else}

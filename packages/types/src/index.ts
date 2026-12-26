@@ -94,10 +94,13 @@ export interface CellStyle {
 // 单元格与数据类型
 // =============================================================================
 
+/** 单元格值类型 */
+export type CellValue = string | number | boolean | null | undefined;
+
 /** 合并单元格配置 */
 export interface MergeCellValue {
-  /** 单元格显示值 */
-  value: string | number | boolean | null;
+  /** 单元格显示值（可选，缺省时按空字符串处理） */
+  value?: CellValue;
   /** 列合并数（默认 1） */
   colSpan?: number;
   /** 行合并数（默认 1） */
@@ -105,9 +108,6 @@ export interface MergeCellValue {
   /** 单元格级样式（优先级最高，仅 XLSX 有效） */
   style?: CellStyle;
 }
-
-/** 单元格值类型 */
-export type CellValue = string | number | boolean | null | undefined;
 
 /** 支持合并的单元格值 */
 export type MergeableCellValue = CellValue | MergeCellValue;
@@ -139,7 +139,7 @@ export type TreeDataRow<TChildrenKey extends string = "children"> = ObjectDataRo
 export interface ExportDataOptions {
   /** 列配置数组（对象数组模式必需，二维数组模式不需要） */
   columns?: Column[];
-  /** 导出文件名（默认 'export.csv'） */
+  /** 导出文件名（CSV 默认 'table_export.csv'，XLSX 默认 'table_export.xlsx'） */
   filename?: string;
   /** 导出格式（默认 ExportFormat.Csv） */
   format?: ExportFormat;
@@ -187,6 +187,8 @@ export interface ExportTableOptions {
   withBom?: boolean;
   /** 回调失败是否中断导出 */
   strictProgressCallback?: boolean;
+  /** 单次导出进度回调 */
+  onProgress?: ProgressCallback;
   /** 全局表头样式（仅 XLSX 有效） */
   headerStyle?: CellStyle;
   /** 全局数据行样式（仅 XLSX 有效） */
@@ -201,6 +203,8 @@ export interface ExportTablesXlsxOptions {
   filename?: string;
   /** 回调失败是否中断导出 */
   strictProgressCallback?: boolean;
+  /** 单次导出进度回调 */
+  onProgress?: ProgressCallback;
   /** 全局表头样式 */
   headerStyle?: CellStyle;
   /** 全局数据行样式 */
@@ -223,6 +227,8 @@ export interface ExportCsvBatchOptions {
   withBom?: boolean;
   /** 回调失败是否中断导出 */
   strictProgressCallback?: boolean;
+  /** 单次导出进度回调 */
+  onProgress?: ProgressCallback;
 }
 
 /** 分批导出 XLSX 的参数配置 */
@@ -239,6 +245,8 @@ export interface ExportXlsxBatchOptions {
   excludeHidden?: boolean;
   /** 回调失败是否中断导出 */
   strictProgressCallback?: boolean;
+  /** 单次导出进度回调 */
+  onProgress?: ProgressCallback;
   /** 全局表头样式 */
   headerStyle?: CellStyle;
   /** 全局数据行样式 */
@@ -255,6 +263,8 @@ export interface ExportTablesBatchOptions {
   batchSize?: number;
   /** 回调失败是否中断导出 */
   strictProgressCallback?: boolean;
+  /** 单次导出进度回调 */
+  onProgress?: ProgressCallback;
   /** 全局表头样式 */
   headerStyle?: CellStyle;
   /** 全局数据行样式 */
@@ -269,7 +279,7 @@ export interface ExportTablesBatchOptions {
 export interface SheetConfig {
   /** 要导出的 HTML 表格元素的 ID */
   tableId: string;
-  /** 工作表名称（默认使用 tableId） */
+  /** 工作表名称（默认 'Sheet1'、'Sheet2'...） */
   sheetName?: string;
   /** 是否排除隐藏行/列（默认 false） */
   excludeHidden?: boolean;
@@ -283,6 +293,41 @@ export interface BatchSheetConfig extends SheetConfig {
    */
   tbodyId?: string;
 }
+
+// =============================================================================
+// WASM 初始化与运行时工具函数签名
+// =============================================================================
+
+/** WASM 初始化输入源类型 */
+export type InitInput =
+  | RequestInfo
+  | URL
+  | Response
+  | BufferSource
+  | WebAssembly.Module;
+
+/**
+ * 初始化 WASM 模块
+ *
+ * 在浏览器端调用导出或预览 API 前必须先初始化一次。
+ *
+ * @param module_or_path - 可选的 WASM 资源路径、Response、字节数组或 `{ module_or_path }` 配置对象
+ * @returns WASM 实例导出对象 Promise
+ */
+export declare function init(
+  module_or_path?:
+    | { module_or_path: InitInput | Promise<InitInput> }
+    | InitInput
+    | Promise<InitInput>,
+): Promise<unknown>;
+
+/**
+ * 设置 panic 钩子
+ *
+ * 启用 `console_error_panic_hook` 后，WASM panic 时会在浏览器控制台输出可读错误信息。
+ * 建议在初始化 WASM 后调用一次。
+ */
+export declare function set_panic_hook(): void;
 
 // =============================================================================
 // 函数签名（类型安全版）
@@ -316,7 +361,7 @@ export declare function export_data(
  * 导出 HTML 表格为 CSV 或 Excel 文件
  *
  * @param tableId - 要导出的 HTML 表格元素的 ID
- * @param filename - 导出文件名（默认 'table.csv'）
+ * @param filename - 导出文件名（CSV 默认 'table_export.csv'，XLSX 默认 'table_export.xlsx'）
  * @param format - 导出格式（默认 Csv）
  * @param excludeHidden - 是否排除隐藏行/列（默认 false）
  * @param progressCallback - 进度回调函数
@@ -461,8 +506,11 @@ export declare function generate_data_bytes(
  * `export_data_streaming()` 的配置选项
  *
  * 继承 `ExportDataOptions` 的所有配置，额外新增 `chunkSize` 参数。
+ * CSV 流式导出默认文件名为 `'streaming_export.csv'`（XLSX 回退同步逻辑，默认 `'table_export.xlsx'`）。
  */
 export interface ExportStreamingOptions extends ExportDataOptions {
+  /** 导出文件名（CSV 流式默认 'streaming_export.csv'，XLSX 默认 'table_export.xlsx'） */
+  filename?: string;
   /**
    * 每个分块包含的行数（默认 5000）。
    * 较小的值 = 更低的内存峰值，但可能增加处理耗时。
@@ -561,8 +609,10 @@ export interface ParsedSheet {
   colWidths: number[];
   /** 合并区域 */
   mergedCells: MergeRegion[];
-  /** 是否因 maxRows 被截断 */
+  /** 是否因 maxRows / maxCols 或行列上限被截断 */
   truncated?: boolean;
+  /** 是否为旧版 .xls 格式（仅 .xls 文件时为 true） */
+  isXls?: boolean;
 }
 
 /** 解析后的行 */

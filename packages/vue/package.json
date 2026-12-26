@@ -33,11 +33,12 @@
     "directory": "packages/vue"
   },
   "peerDependencies": {
-    "belobog-stellar-grid": ">=1.0.0",
+    "belobog-stellar-grid": ">=1.1.10",
     "vue": ">=3.3.0"
   },
   "dependencies": {
-    "@bsg-export/types": "file:../types"
+    "@bsg-export/types": "file:../types",
+    "@bsg-export/worker": "file:../worker"
   },
   "devDependencies": {
     "esbuild": "^0.25.12",

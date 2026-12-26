@@ -16,7 +16,7 @@
  * ```
  */
 
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useRef, useEffect } from 'react';
 import type { PreviewOptions, ParsedWorkbook, SheetInfo } from '@bsg-export/types';
 
 /** Excel 预览状态 */
@@ -25,7 +25,7 @@ export interface ExcelPreviewState {
   loading: boolean;
   /** 错误信息 */
   error: string | null;
-  /** HTML 输出（HTML 模式） */
+  /** HTML 输出（仅限传入 parseExcelToHtml 生成的安全 HTML） */
   html: string | null;
   /** JSON 数据（JSON 模式） */
   data: ParsedWorkbook | null;
@@ -93,29 +93,63 @@ export function useExcelPreview(config: UseExcelPreviewOptions): UseExcelPreview
     activeSheet: 0,
   });
 
-  const wasmReady = useRef(false);
+  // 持有最新 config 引用，使全部返回方法跨渲染保持稳定引用
+  const configRef = useRef(config);
+  configRef.current = config;
+
+  const wasmReadyRef = useRef(false);
+  const initPromiseRef = useRef<Promise<void> | null>(null);
   const fileDataRef = useRef<Uint8Array | null>(null);
   /** 可见 sheets 缓存（用于 switchSheet 中解析真实索引） */
   const visibleSheetsRef = useRef<SheetInfo[]>([]);
   const currentOptionsRef = useRef<PreviewOptions>({});
-  // 代际保护不依赖渲染闭包，重置后旧请求不得恢复状态。
+  // 代际与已提交代际分离：未落地的异步加载期间，getJsonData/switchSheet 不得绕过守卫操作旧文件
   const generationRef = useRef(0);
+  const committedGenerationRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
-  /** 确保 WASM 已初始化 */
-  const ensureInit = useCallback(async () => {
-    if (!wasmReady.current) {
-      await config.init();
-      wasmReady.current = true;
+  /** 中止进行中的远程拉取请求 */
+  const abortActiveFetch = useCallback(() => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
     }
-  }, [config]);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      abortActiveFetch();
+      generationRef.current += 1;
+    };
+  }, [abortActiveFetch]);
+
+  /** 确保 WASM 已初始化（并发去重，失败时清空锁允许重试） */
+  const ensureInit = useCallback(async () => {
+    if (wasmReadyRef.current) return;
+    if (!initPromiseRef.current) {
+      const pending = Promise.resolve()
+        .then(() => configRef.current.init())
+        .then(() => {
+          wasmReadyRef.current = true;
+        })
+        .finally(() => {
+          if (initPromiseRef.current === pending) {
+            initPromiseRef.current = null;
+          }
+        });
+      initPromiseRef.current = pending;
+    }
+    await initPromiseRef.current;
+  }, []);
 
   /** 解析成功后统一提交文件、选项和工作表状态。 */
-  const applySheets = useCallback((data: Uint8Array, options: PreviewOptions) => {
-    const selection = selectSheets(config.getExcelSheetList(data), options);
-    const html = config.parseExcelToHtml(data, selection.options);
+  const applySheets = useCallback((data: Uint8Array, options: PreviewOptions, request: number) => {
+    const selection = selectSheets(configRef.current.getExcelSheetList(data), options);
+    const html = configRef.current.parseExcelToHtml(data, selection.options);
     fileDataRef.current = data;
     visibleSheetsRef.current = selection.visible;
     currentOptionsRef.current = selection.options;
+    committedGenerationRef.current = request;
     setState({
       loading: false,
       error: null,
@@ -124,12 +158,13 @@ export function useExcelPreview(config: UseExcelPreviewOptions): UseExcelPreview
       sheets: selection.visible,
       activeSheet: selection.activeSheet,
     });
-  }, [config]);
+  }, []);
 
   /** 加载 Excel 文件（从 File 对象） */
   const loadFile = useCallback(async (file: File, options?: PreviewOptions) => {
+    abortActiveFetch();
     const request = ++generationRef.current;
-    const mergedOptions = { ...config.defaultOptions, ...options };
+    const mergedOptions = { ...configRef.current.defaultOptions, ...options };
     setState(prev => ({ ...prev, loading: true, error: null }));
     try {
       await ensureInit();
@@ -137,73 +172,109 @@ export function useExcelPreview(config: UseExcelPreviewOptions): UseExcelPreview
       const buffer = await file.arrayBuffer();
       const data = new Uint8Array(buffer);
       if (request !== generationRef.current) return;
-      applySheets(data, mergedOptions);
+      applySheets(data, mergedOptions, request);
     } catch (e) {
       if (request !== generationRef.current) return;
+      if (fileDataRef.current) committedGenerationRef.current = request;
       setState(prev => ({
         ...prev,
         loading: false,
         error: e instanceof Error ? e.message : String(e),
       }));
     }
-  }, [config, ensureInit, applySheets]);
+  }, [abortActiveFetch, ensureInit, applySheets]);
 
   /** 加载 Excel 文件（从 Uint8Array） */
   const loadData = useCallback(async (data: Uint8Array, options?: PreviewOptions) => {
+    abortActiveFetch();
     const request = ++generationRef.current;
-    const mergedOptions = { ...config.defaultOptions, ...options };
+    const mergedOptions = { ...configRef.current.defaultOptions, ...options };
     setState(prev => ({ ...prev, loading: true, error: null }));
     try {
       await ensureInit();
       if (request !== generationRef.current) return;
-      applySheets(data, mergedOptions);
+      applySheets(data, mergedOptions, request);
     } catch (e) {
       if (request !== generationRef.current) return;
+      if (fileDataRef.current) committedGenerationRef.current = request;
       setState(prev => ({
         ...prev,
         loading: false,
         error: e instanceof Error ? e.message : String(e),
       }));
     }
-  }, [config, ensureInit, applySheets]);
+  }, [abortActiveFetch, ensureInit, applySheets]);
 
-  /** 加载远程 Excel 文件（从 URL） */
+  /** 加载远程 Excel 文件（从 URL，内置 AbortController 取消旧请求） */
   const loadUrl = useCallback(async (url: string, options?: PreviewOptions, fetchInit?: RequestInit) => {
+    abortActiveFetch();
     const request = ++generationRef.current;
-    const mergedOptions = { ...config.defaultOptions, ...options };
+    const mergedOptions = { ...configRef.current.defaultOptions, ...options };
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    abortControllerRef.current = controller;
+
+    const externalSignal = fetchInit?.signal;
+    const onExternalAbort = () => controller?.abort(externalSignal?.reason);
+    if (controller && externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort(externalSignal.reason);
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
+
     setState(prev => ({ ...prev, loading: true, error: null }));
     try {
       await ensureInit();
       if (request !== generationRef.current) return;
-      const response = await fetch(url, fetchInit);
+      const nextFetchInit: RequestInit | undefined = controller
+        ? { ...fetchInit, signal: controller.signal }
+        : fetchInit;
+      const response = await fetch(url, nextFetchInit);
+      if (request !== generationRef.current) return;
       if (!response.ok) {
         throw new Error(`远程文件加载失败: HTTP ${response.status} ${response.statusText}`);
       }
       const buffer = await response.arrayBuffer();
       const data = new Uint8Array(buffer);
       if (request !== generationRef.current) return;
-      applySheets(data, mergedOptions);
+      applySheets(data, mergedOptions, request);
     } catch (e) {
       if (request !== generationRef.current) return;
+      if (fileDataRef.current) committedGenerationRef.current = request;
       setState(prev => ({
         ...prev,
         loading: false,
         error: e instanceof Error ? e.message : String(e),
       }));
+    } finally {
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
     }
-  }, [config, ensureInit, applySheets]);
+  }, [abortActiveFetch, ensureInit, applySheets]);
 
   /** 切换 Sheet（传入可见 sheets 列表中的位置） */
   const switchSheet = useCallback(async (sheetIndex: number) => {
-    if (!fileDataRef.current || !visibleSheetsRef.current[sheetIndex]) return;
-    ++generationRef.current;
+    if (
+      !fileDataRef.current ||
+      committedGenerationRef.current !== generationRef.current ||
+      !visibleSheetsRef.current[sheetIndex]
+    ) {
+      return;
+    }
+    const request = ++generationRef.current;
     setState(prev => ({ ...prev, loading: true, error: null }));
     try {
       // 将可见列表位置映射为原始工作簿索引
       const realIndex = visibleSheetsRef.current[sheetIndex].index;
       const options = { ...currentOptionsRef.current, sheetName: undefined, sheetIndex: realIndex };
-      const html = config.parseExcelToHtml(fileDataRef.current, options);
+      const html = configRef.current.parseExcelToHtml(fileDataRef.current, options);
       currentOptionsRef.current = options;
+      committedGenerationRef.current = request;
       setState(prev => ({
         ...prev,
         loading: false,
@@ -212,43 +283,61 @@ export function useExcelPreview(config: UseExcelPreviewOptions): UseExcelPreview
         activeSheet: sheetIndex,
       }));
     } catch (e) {
+      committedGenerationRef.current = request;
       setState(prev => ({
         ...prev,
         loading: false,
         error: e instanceof Error ? e.message : String(e),
       }));
     }
-  }, [config]);
+  }, []);
 
   /**
    * 获取 JSON 数据
    *
    * 默认沿用当前 Sheet 与本次加载选项；显式 sheetName 优先于 sheetIndex 覆盖选择。
+   * 报错时仅反馈错误，不清空已渲染的 html 表格视图。
    */
   const getJsonData = useCallback(async (options?: PreviewOptions): Promise<ParsedWorkbook | null> => {
-    if (!fileDataRef.current) return null;
+    if (!fileDataRef.current || committedGenerationRef.current !== generationRef.current) {
+      return null;
+    }
     const request = generationRef.current;
     const bytes = fileDataRef.current;
     const mergedOptions = { ...currentOptionsRef.current, ...options };
     try {
       await ensureInit();
-      if (request !== generationRef.current || bytes !== fileDataRef.current) return null;
-      const data = config.parseExcelToJson(bytes, mergedOptions);
+      if (
+        request !== generationRef.current ||
+        committedGenerationRef.current !== generationRef.current ||
+        bytes !== fileDataRef.current
+      ) {
+        return null;
+      }
+      const data = configRef.current.parseExcelToJson(bytes, mergedOptions);
       setState(prev => ({ ...prev, data }));
       return data;
     } catch (e) {
-      if (request !== generationRef.current || bytes !== fileDataRef.current) return null;
+      if (
+        request !== generationRef.current ||
+        committedGenerationRef.current !== generationRef.current ||
+        bytes !== fileDataRef.current
+      ) {
+        return null;
+      }
       setState(prev => ({
         ...prev,
         error: e instanceof Error ? e.message : String(e),
       }));
       return null;
     }
-  }, [config, ensureInit]);
+  }, [ensureInit]);
 
   /** 重置状态 */
   const reset = useCallback(() => {
-    ++generationRef.current;
+    abortActiveFetch();
+    const next = ++generationRef.current;
+    committedGenerationRef.current = next;
     currentOptionsRef.current = {};
     visibleSheetsRef.current = [];
     fileDataRef.current = null;
@@ -260,7 +349,7 @@ export function useExcelPreview(config: UseExcelPreviewOptions): UseExcelPreview
       sheets: [],
       activeSheet: 0,
     });
-  }, []);
+  }, [abortActiveFetch]);
 
   return {
     ...state,

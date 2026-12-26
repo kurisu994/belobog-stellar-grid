@@ -8,14 +8,10 @@
 
 // Hook
 export { useExporter } from './use-exporter';
-export type {
-  UseExporterReturn,
-} from './use-exporter';
+export type { UseExporterReturn } from './use-exporter';
 
 export { useWorkerExporter } from './use-worker-exporter';
-export type {
-  UseWorkerExporterReturn,
-} from './use-worker-exporter';
+export type { UseWorkerExporterReturn } from './use-worker-exporter';
 
 export { useExcelPreview } from './useExcelPreview';
 export type {
@@ -33,12 +29,16 @@ export type { ExcelPreviewProps } from './ExcelPreview';
 // 重导出类型（方便用户不用额外安装 @bsg-export/types）
 export type {
   Column,
+  CellStyle,
+  BorderSides,
+  BorderLineStyle,
   MergeCellValue,
   CellValue,
   MergeableCellValue,
   DataRow,
   TreeDataRow,
   ExportDataOptions,
+  ExportStreamingOptions,
   SheetConfig,
   BatchSheetConfig,
   ProgressCallback,
@@ -55,5 +55,7 @@ export type {
   ParsedCell,
   MergeRegion,
 } from '@bsg-export/types';
+
+export type { ExportWorkerOptions } from '@bsg-export/worker';
 
 export { ExportFormat } from '@bsg-export/types';

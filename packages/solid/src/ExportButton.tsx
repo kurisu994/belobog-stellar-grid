@@ -2,6 +2,7 @@
  * ExportButton - 开箱即用的导出按钮组件 (Solid.js)
  *
  * 自动管理 WASM 初始化、导出状态和进度显示。
+ * 默认使用 `type="button"` 防止在表单内误触发表单提交。
  *
  * @example
  * ```tsx
@@ -13,8 +14,8 @@
  * ```
  */
 
-import { createEffect, type JSX, type ParentProps } from 'solid-js';
-import type { ExportFormat } from '@bsg-export/types';
+import { createEffect, on, type JSX, type ParentProps } from 'solid-js';
+import type { CellStyle, ExportFormat } from '@bsg-export/types';
 import { createExporter } from './create-exporter';
 
 /** ExportButton 组件的 Props */
@@ -29,6 +30,14 @@ export interface ExportButtonProps {
   excludeHidden?: boolean;
   /** 是否添加 UTF-8 BOM（仅 CSV 有效） */
   withBom?: boolean;
+  /** 进度回调失败时是否中断导出 */
+  strictProgressCallback?: boolean;
+  /** 全局表头样式（仅 XLSX 有效） */
+  headerStyle?: CellStyle;
+  /** 全局数据行样式（仅 XLSX 有效） */
+  cellStyle?: CellStyle;
+  /** 按钮类型（默认 'button'，防止在表单内误提交） */
+  type?: JSX.ButtonHTMLAttributes<HTMLButtonElement>['type'];
   /** 是否禁用按钮 */
   disabled?: boolean;
   /** 导出成功回调 */
@@ -58,21 +67,28 @@ export function ExportButton(props: ParentProps<ExportButtonProps>) {
   const initText = () => props.initializingText ?? '初始化中...';
   const loadText = () => props.loadingText ?? '导出中 {progress}%';
 
-  // 监听错误并触发回调
-  createEffect(() => {
-    const err = error();
-    if (err && props.onExportError) {
-      props.onExportError(err);
-    }
-  });
+  // 使用 on(..., { defer: true }) 仅追踪目标 Signal，跳过首次挂载且避免父回调读写 Signal 形成死循环
+  createEffect(
+    on(
+      error,
+      (err) => {
+        if (err) {
+          props.onExportError?.(err);
+        }
+      },
+      { defer: true },
+    ),
+  );
 
-  // 监听进度变化并触发回调
-  createEffect(() => {
-    const p = progress();
-    if (props.onExportProgress) {
-      props.onExportProgress(p);
-    }
-  });
+  createEffect(
+    on(
+      progress,
+      (p) => {
+        props.onExportProgress?.(p);
+      },
+      { defer: true },
+    ),
+  );
 
   /** 处理点击 */
   const handleClick = () => {
@@ -82,6 +98,9 @@ export function ExportButton(props: ParentProps<ExportButtonProps>) {
       format: props.format,
       excludeHidden: props.excludeHidden,
       withBom: props.withBom,
+      strictProgressCallback: props.strictProgressCallback,
+      headerStyle: props.headerStyle,
+      cellStyle: props.cellStyle,
     });
 
     if (success && props.onExportSuccess) {
@@ -98,6 +117,7 @@ export function ExportButton(props: ParentProps<ExportButtonProps>) {
 
   return (
     <button
+      type={props.type ?? 'button'}
       class={props.class}
       style={props.style}
       disabled={props.disabled || !initialized() || loading()}

@@ -12,8 +12,8 @@ importers:
         specifier: file:../types
         version: file:../types
       belobog-stellar-grid:
-        specifier: '>=1.0.0'
-        version: 1.0.7
+        specifier: '>=1.1.10'
+        version: 1.1.10
     devDependencies:
       typescript:
         specifier: ^5.9.3
@@ -24,8 +24,8 @@ packages:
   '@bsg-export/types@file:../types':
     resolution: {directory: ../types, type: directory}
 
-  belobog-stellar-grid@1.0.7:
-    resolution: {integrity: sha512-hLWj4LBSATx6IezGnNo4qIxjzyCiDxZk/CogxgQSj/d/gtl/xu5c70MCwGc7Vt4aU0GquB6sBS9PR3nxMJMM5w==}
+  belobog-stellar-grid@1.1.10:
+    resolution: {integrity: sha512-m7fJk98rcrQtU5A3yByPkXpYv7wDJczDt/xfg6PNZAtA329fHUH34suX+mnK1vrjlfEPk38LIQLGBeQLy/oyEA==}
 
   typescript@5.9.3:
     resolution: {integrity: sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==}
@@ -36,6 +36,6 @@ snapshots:
 
   '@bsg-export/types@file:../types': {}
 
-  belobog-stellar-grid@1.0.7: {}
+  belobog-stellar-grid@1.1.10: {}
 
   typescript@5.9.3: {}

@@ -11,6 +11,7 @@
  *
  * <ExcelPreview
  *   loading={preview.loading()}
+ *   error={preview.error()}
  *   html={preview.html()}
  *   sheets={preview.sheets()}
  *   activeSheet={preview.activeSheet()}
@@ -19,7 +20,7 @@
  * ```
  */
 
-import { Show, For } from 'solid-js';
+import { Show, For, type JSX } from 'solid-js';
 import type { SheetInfo } from '@bsg-export/types';
 
 /** ExcelPreview 组件的 Props */
@@ -28,7 +29,7 @@ export interface ExcelPreviewProps {
   loading?: boolean;
   /** 错误信息 */
   error?: string | null;
-  /** HTML 输出 */
+  /** HTML 输出（仅限传入 parseExcelToHtml 生成的安全 HTML，请勿传入不受信任的原始 HTML） */
   html?: string | null;
   /** 工作表列表 */
   sheets?: SheetInfo[];
@@ -40,8 +41,8 @@ export interface ExcelPreviewProps {
   maxHeight?: string | number;
   /** CSS class */
   class?: string;
-  /** 内联样式 */
-  style?: string;
+  /** 内联样式（支持字符串或 CSSProperties 对象） */
+  style?: string | JSX.CSSProperties;
 }
 
 /**
@@ -58,33 +59,52 @@ export function ExcelPreview(props: ExcelPreviewProps) {
   const showSheetTabs = () => (props.sheets?.length ?? 0) > 1;
 
   return (
-    <Show when={!props.loading} fallback={<div>加载中...</div>}>
-      <Show when={!props.error} fallback={<div style="color: red">{props.error}</div>}>
-        <Show when={props.html}>
-          <div class={props.class} style={props.style}>
-            {/* 表格预览区域 */}
-            <div
-              style={`overflow: auto; max-height: ${maxHeightStyle()}; border: 1px solid #e0e0e0; border-radius: 4px;`}
-              innerHTML={props.html!}
-            />
+    <Show
+      when={!props.loading}
+      fallback={<div class={props.class} style={props.style}>加载中...</div>}
+    >
+      <Show
+        when={props.html}
+        fallback={
+          <Show when={props.error}>
+            <div class={props.class} style={props.style}>
+              <div style="color: red">{props.error}</div>
+            </div>
+          </Show>
+        }
+      >
+        <div class={props.class} style={props.style}>
+          {/* 后续操作（如 getJsonData）出错时保留表格视图并提示错误 */}
+          <Show when={props.error}>
+            <div role="alert" style="color: red; margin-bottom: 8px;">
+              {props.error}
+            </div>
+          </Show>
 
-            {/* Sheet 标签栏 */}
-            <Show when={showSheetTabs()}>
-              <div style="display: flex; gap: 2px; margin-top: 8px; border-top: 1px solid #e0e0e0; padding-top: 8px;">
-                <For each={props.sheets}>
-                  {(sheet, index) => (
-                    <button
-                      style={`padding: 4px 12px; border: 1px solid #ccc; border-radius: 4px 4px 0 0; background: ${index() === props.activeSheet ? '#fff' : '#f5f5f5'}; font-weight: ${index() === props.activeSheet ? 'bold' : 'normal'}; cursor: pointer; font-size: 12px;`}
-                      onClick={() => props.onSheetChange?.(index())}
-                    >
-                      {sheet.name}
-                    </button>
-                  )}
-                </For>
-              </div>
-            </Show>
-          </div>
-        </Show>
+          {/* 表格预览区域（仅限渲染 parseExcelToHtml 输出） */}
+          <div
+            style={`overflow: auto; max-height: ${maxHeightStyle()}; border: 1px solid #e0e0e0; border-radius: 4px;`}
+            innerHTML={props.html!}
+          />
+
+          {/* Sheet 标签栏 */}
+          <Show when={showSheetTabs()}>
+            <div style="display: flex; gap: 2px; margin-top: 8px; border-top: 1px solid #e0e0e0; padding-top: 8px;">
+              <For each={props.sheets}>
+                {(sheet, index) => (
+                  <button
+                    type="button"
+                    data-sheet-index={sheet.index}
+                    style={`padding: 4px 12px; border: 1px solid #ccc; border-radius: 4px 4px 0 0; background: ${index() === props.activeSheet ? '#fff' : '#f5f5f5'}; font-weight: ${index() === props.activeSheet ? 'bold' : 'normal'}; cursor: pointer; font-size: 12px;`}
+                    onClick={() => props.onSheetChange?.(index())}
+                  >
+                    {sheet.name}
+                  </button>
+                )}
+              </For>
+            </div>
+          </Show>
+        </div>
       </Show>
     </Show>
   );

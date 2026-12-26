@@ -2,19 +2,15 @@
  * Web Worker 脚本 - 在 Worker 线程中加载 WASM 并执行导出
  *
  * 此脚本运行在 Web Worker 环境中，负责：
- * 1. 初始化 WASM 模块
+ * 1. 初始化 WASM 模块（支持可选自定义 wasmUrl）
  * 2. 接收主线程发来的导出请求
  * 3. 调用 generate_data_bytes 生成文件字节
- * 4. 通过 Transferable 将字节传回主线程
+ * 4. 归一化视图边界后通过 Transferable 将字节传回主线程
  */
 
 /// <reference lib="webworker" />
 
-/** 声明 belobog-stellar-grid 模块类型 */
-declare module 'belobog-stellar-grid' {
-  export function generate_data_bytes(data: unknown, options?: unknown): Uint8Array;
-  export default function init(): Promise<void>;
-}
+export {};
 
 /** Worker 接收的消息类型 */
 interface WorkerRequest {
@@ -22,7 +18,7 @@ interface WorkerRequest {
   type: 'init' | 'generate';
   /** 请求唯一标识 */
   id: string;
-  /** WASM 模块路径（init 时使用） */
+  /** WASM 模块路径（init 时可选使用） */
   wasmUrl?: string;
   /** 导出数据（generate 时使用） */
   data?: unknown;
@@ -50,10 +46,10 @@ let wasmModule: typeof import('belobog-stellar-grid') | null = null;
 /**
  * 初始化 WASM 模块
  */
-async function initWasm(id: string): Promise<void> {
+async function initWasm(id: string, wasmUrl?: string): Promise<void> {
   try {
     const mod = await import('belobog-stellar-grid');
-    await mod.default();
+    await mod.default(wasmUrl ? { module_or_path: wasmUrl } : undefined);
     wasmModule = mod;
 
     const response: WorkerResponse = { type: 'ready', id };
@@ -97,8 +93,11 @@ function generateBytes(
     // 调用 WASM 的 generate_data_bytes
     const bytes: Uint8Array = wasmModule.generate_data_bytes(data, workerOptions);
 
-    // 通过 Transferable 传输字节，避免拷贝
-    const buffer = bytes.buffer as ArrayBuffer;
+    // 仅当视图完整覆盖底层 ArrayBuffer 时直接转移，否则拷贝切片避免越界泄露或 detach 共享内存
+    const buffer =
+      bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+        ? (bytes.buffer as ArrayBuffer)
+        : bytes.slice().buffer;
     const response: WorkerResponse = { type: 'result', id, bytes: buffer };
     self.postMessage(response, [buffer]);
   } catch (err) {
@@ -115,11 +114,11 @@ function generateBytes(
  * 监听主线程消息
  */
 self.addEventListener('message', (event: MessageEvent<WorkerRequest>) => {
-  const { type, id, data, options } = event.data;
+  const { type, id, wasmUrl, data, options } = event.data;
 
   switch (type) {
     case 'init':
-      initWasm(id);
+      initWasm(id, wasmUrl);
       break;
     case 'generate':
       generateBytes(id, data, options);

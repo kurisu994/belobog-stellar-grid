@@ -11,9 +11,12 @@ importers:
       '@bsg-export/types':
         specifier: file:../types
         version: file:../types
+      '@bsg-export/worker':
+        specifier: file:../worker
+        version: file:../worker(belobog-stellar-grid@1.1.10)
       belobog-stellar-grid:
-        specifier: '>=1.0.0'
-        version: 1.0.7
+        specifier: '>=1.1.10'
+        version: 1.1.10
     devDependencies:
       esbuild:
         specifier: ^0.25.12
@@ -49,6 +52,11 @@ packages:
 
   '@bsg-export/types@file:../types':
     resolution: {directory: ../types, type: directory}
+
+  '@bsg-export/worker@file:../worker':
+    resolution: {directory: ../worker, type: directory}
+    peerDependencies:
+      belobog-stellar-grid: '>=1.1.10'
 
   '@esbuild/aix-ppc64@0.25.12':
     resolution: {integrity: sha512-Hhmwd6CInZ3dwpuGTF8fJG6yoWmsToE+vYgD4nytZVxcu1ulHpUQRAB1UJ8+N1Am3Mz4+xOByoQoSZf4D+CpkA==}
@@ -265,8 +273,8 @@ packages:
     resolution: {integrity: sha512-BLrgEcRTwX2o6gGxGOCNyMvGSp35YofuYzw9h1IMTRmKqttAZZVU67bdb9Pr2vUHA8+j3i2tJfjO6C6+4myGTA==}
     engines: {node: 18 || 20 || >=22}
 
-  belobog-stellar-grid@1.0.7:
-    resolution: {integrity: sha512-hLWj4LBSATx6IezGnNo4qIxjzyCiDxZk/CogxgQSj/d/gtl/xu5c70MCwGc7Vt4aU0GquB6sBS9PR3nxMJMM5w==}
+  belobog-stellar-grid@1.1.10:
+    resolution: {integrity: sha512-m7fJk98rcrQtU5A3yByPkXpYv7wDJczDt/xfg6PNZAtA329fHUH34suX+mnK1vrjlfEPk38LIQLGBeQLy/oyEA==}
 
   brace-expansion@5.0.3:
     resolution: {integrity: sha512-fy6KJm2RawA5RcHkLa1z/ScpBeA762UF9KmZQxwIbDtRJrgLzM10depAiEQ+CXYcoiqW1/m96OAAoke2nE9EeA==}
@@ -361,6 +369,11 @@ snapshots:
       '@babel/helper-validator-identifier': 7.28.5
 
   '@bsg-export/types@file:../types': {}
+
+  '@bsg-export/worker@file:../worker(belobog-stellar-grid@1.1.10)':
+    dependencies:
+      '@bsg-export/types': file:../types
+      belobog-stellar-grid: 1.1.10
 
   '@esbuild/aix-ppc64@0.25.12':
     optional: true
@@ -530,7 +543,7 @@ snapshots:
 
   balanced-match@4.0.4: {}
 
-  belobog-stellar-grid@1.0.7: {}
+  belobog-stellar-grid@1.1.10: {}
 
   brace-expansion@5.0.3:
     dependencies:

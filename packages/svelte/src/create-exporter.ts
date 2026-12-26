@@ -2,7 +2,7 @@
  * createExporter - WASM 导出管理 Store
  *
  * 自动管理 WASM 初始化生命周期，提供类型安全的导出方法和响应式状态。
- * 使用 Svelte store 实现响应式更新，兼容 Svelte 4 和 5。
+ * 使用 Svelte store 实现响应式更新，兼容 Svelte 4 和 5，内置 SSR 守卫。
  *
  * @example
  * ```svelte
@@ -22,6 +22,7 @@
 import { writable, get, type Readable } from 'svelte/store';
 import type {
   ExportDataOptions,
+  ExportStreamingOptions,
   ExportTableOptions,
   ExportTablesXlsxOptions,
   ExportCsvBatchOptions,
@@ -45,6 +46,8 @@ export interface ExporterStore {
   exportTable: (options: ExportTableOptions) => boolean;
   /** 从 JS 数组直接导出 */
   exportData: (data: DataRow[], options?: ExportDataOptions) => boolean;
+  /** 流式导出 JS 数组（异步 CSV，大数据集降低内存峰值） */
+  exportDataStreaming: (data: DataRow[], options?: ExportStreamingOptions) => Promise<boolean>;
   /** 多工作表同步导出 */
   exportTablesXlsx: (options: ExportTablesXlsxOptions) => boolean;
   /** 分批异步导出 CSV */
@@ -87,8 +90,9 @@ async function initWasm(): Promise<typeof import('belobog-stellar-grid')> {
 /**
  * WASM 导出管理 Store
  *
- * 自动初始化 WASM 模块，提供类型安全的导出方法，
- * 管理 loading / progress / error 状态。
+ * 在浏览器环境下自动初始化 WASM 模块，提供类型安全的导出方法，
+ * 通过引用计数并发安全地管理 loading / progress / error 状态。
+ * 在 SSR 环境下（无 `window`）惰性跳过初始化。
  *
  * 调用 `destroy()` 以在组件卸载时停止状态更新。
  */
@@ -98,20 +102,24 @@ export function createExporter(): ExporterStore {
   const progress = writable(0);
   const error = writable<Error | null>(null);
   let alive = true;
+  let activeCount = 0;
 
-  // 自动初始化 WASM
-  initWasm()
-    .then(() => {
-      if (alive) initialized.set(true);
-    })
-    .catch((err) => {
-      if (alive) error.set(err instanceof Error ? err : new Error(String(err)));
-    });
+  // SSR 守卫：服务端渲染时跳过浏览器端 WASM 自动初始化
+  if (typeof window !== 'undefined') {
+    initWasm()
+      .then(() => {
+        if (alive) initialized.set(true);
+      })
+      .catch((err) => {
+        if (alive) error.set(err instanceof Error ? err : new Error(String(err)));
+      });
+  }
 
-  /** 创建进度回调（自动更新 progress 状态） */
-  const createProgressCallback = (): ProgressCallback => {
+  /** 创建进度回调（更新内部 progress 状态并转发单次回调） */
+  const createProgressCallback = (onProgress?: ProgressCallback): ProgressCallback => {
     return (p: number) => {
       if (alive) progress.set(p);
+      onProgress?.(p);
     };
   };
 
@@ -119,6 +127,7 @@ export function createExporter(): ExporterStore {
   const wrapSync = (fn: () => void): boolean => {
     if (!get(initialized) || !wasmModule) return false;
 
+    activeCount += 1;
     loading.set(true);
     progress.set(0);
     error.set(null);
@@ -130,14 +139,16 @@ export function createExporter(): ExporterStore {
       if (alive) error.set(err instanceof Error ? err : new Error(String(err)));
       return false;
     } finally {
-      if (alive) loading.set(false);
+      activeCount = Math.max(0, activeCount - 1);
+      if (alive) loading.set(activeCount > 0);
     }
   };
 
-  /** 包装异步导出操作 */
+  /** 包装异步导出操作（activeCount 引用计数防止并发任务提前结束 loading） */
   const wrapAsync = async (fn: () => Promise<void>): Promise<boolean> => {
     if (!get(initialized) || !wasmModule) return false;
 
+    activeCount += 1;
     loading.set(true);
     progress.set(0);
     error.set(null);
@@ -149,7 +160,8 @@ export function createExporter(): ExporterStore {
       if (alive) error.set(err instanceof Error ? err : new Error(String(err)));
       return false;
     } finally {
-      if (alive) loading.set(false);
+      activeCount = Math.max(0, activeCount - 1);
+      if (alive) loading.set(activeCount > 0);
     }
   };
 
@@ -161,7 +173,7 @@ export function createExporter(): ExporterStore {
         options.filename,
         options.format,
         options.excludeHidden,
-        createProgressCallback(),
+        createProgressCallback(options.onProgress),
         options.withBom,
         options.strictProgressCallback,
         options.headerStyle,
@@ -173,10 +185,22 @@ export function createExporter(): ExporterStore {
   /** 从 JS 数组直接导出 */
   const exportData = (data: DataRow[], options?: ExportDataOptions) => {
     return wrapSync(() => {
-      const opts = options
-        ? { ...options, progressCallback: options.progressCallback ?? createProgressCallback() }
-        : { progressCallback: createProgressCallback() };
+      const opts: ExportDataOptions = {
+        ...options,
+        progressCallback: createProgressCallback(options?.progressCallback),
+      };
       wasmModule!.export_data(data, opts);
+    });
+  };
+
+  /** 流式导出 JS 数组（异步 CSV，大数据集降低内存峰值） */
+  const exportDataStreaming = async (data: DataRow[], options?: ExportStreamingOptions) => {
+    return await wrapAsync(async () => {
+      const opts: ExportStreamingOptions = {
+        ...options,
+        progressCallback: createProgressCallback(options?.progressCallback),
+      };
+      await wasmModule!.export_data_streaming(data, opts);
     });
   };
 
@@ -186,7 +210,7 @@ export function createExporter(): ExporterStore {
       wasmModule!.export_tables_xlsx(
         options.sheets,
         options.filename,
-        createProgressCallback(),
+        createProgressCallback(options.onProgress),
         options.strictProgressCallback,
         options.headerStyle,
         options.cellStyle,
@@ -203,7 +227,7 @@ export function createExporter(): ExporterStore {
         options.filename,
         options.batchSize,
         options.excludeHidden,
-        createProgressCallback(),
+        createProgressCallback(options.onProgress),
         options.withBom,
         options.strictProgressCallback,
       );
@@ -219,7 +243,7 @@ export function createExporter(): ExporterStore {
         options.filename,
         options.batchSize,
         options.excludeHidden,
-        createProgressCallback(),
+        createProgressCallback(options.onProgress),
         options.strictProgressCallback,
         options.headerStyle,
         options.cellStyle,
@@ -234,7 +258,7 @@ export function createExporter(): ExporterStore {
         options.sheets,
         options.filename,
         options.batchSize,
-        createProgressCallback(),
+        createProgressCallback(options.onProgress),
         options.strictProgressCallback,
         options.headerStyle,
         options.cellStyle,
@@ -254,6 +278,7 @@ export function createExporter(): ExporterStore {
     error: { subscribe: error.subscribe },
     exportTable,
     exportData,
+    exportDataStreaming,
     exportTablesXlsx,
     exportCsvBatch,
     exportXlsxBatch,

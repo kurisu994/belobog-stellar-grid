@@ -19,6 +19,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type {
   ExportDataOptions,
+  ExportStreamingOptions,
   ExportTableOptions,
   ExportTablesXlsxOptions,
   ExportCsvBatchOptions,
@@ -27,8 +28,6 @@ import type {
   ProgressCallback,
   DataRow,
 } from '@bsg-export/types';
-
-
 
 /** useExporter Hook 的返回值 */
 export interface UseExporterReturn {
@@ -44,6 +43,8 @@ export interface UseExporterReturn {
   exportTable: (options: ExportTableOptions) => boolean;
   /** 从 JS 数组直接导出 */
   exportData: (data: DataRow[], options?: ExportDataOptions) => boolean;
+  /** 流式导出 JS 数组（异步 CSV，大数据集降低内存峰值） */
+  exportDataStreaming: (data: DataRow[], options?: ExportStreamingOptions) => Promise<boolean>;
   /** 多工作表同步导出 */
   exportTablesXlsx: (options: ExportTablesXlsxOptions) => boolean;
   /** 分批异步导出 CSV */
@@ -85,7 +86,7 @@ async function initWasm(): Promise<typeof import('belobog-stellar-grid')> {
  * WASM 导出管理 Hook
  *
  * 自动初始化 WASM 模块，提供类型安全的导出方法，
- * 管理 loading / progress / error 状态。
+ * 通过引用计数并发安全地管理 loading / progress / error 状态。
  */
 export function useExporter(): UseExporterReturn {
   const [initialized, setInitialized] = useState(false);
@@ -93,33 +94,43 @@ export function useExporter(): UseExporterReturn {
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<Error | null>(null);
   const mountedRef = useRef(true);
+  const activeCountRef = useRef(0);
 
   useEffect(() => {
+    let cancelled = false;
     mountedRef.current = true;
     initWasm()
       .then(() => {
-        if (mountedRef.current) setInitialized(true);
+        if (!cancelled && mountedRef.current) setInitialized(true);
       })
       .catch((err) => {
-        if (mountedRef.current) setError(err instanceof Error ? err : new Error(String(err)));
+        if (!cancelled && mountedRef.current) {
+          setError(err instanceof Error ? err : new Error(String(err)));
+        }
       });
 
     return () => {
+      cancelled = true;
       mountedRef.current = false;
     };
   }, []);
 
-  /** 创建进度回调（自动更新 progress 状态） */
-  const createProgressCallback = useCallback((): ProgressCallback => {
-    return (p: number) => {
-      if (mountedRef.current) setProgress(p);
-    };
-  }, []);
+  /** 创建进度回调（更新内部 progress 状态并转发单次回调） */
+  const createProgressCallback = useCallback(
+    (onProgress?: ProgressCallback): ProgressCallback => {
+      return (p: number) => {
+        if (mountedRef.current) setProgress(p);
+        onProgress?.(p);
+      };
+    },
+    [],
+  );
 
   /** 包装同步导出操作 */
   const wrapSync = useCallback(
     (fn: () => void): boolean => {
       if (!initialized || !wasmModule) return false;
+      activeCountRef.current += 1;
       setLoading(true);
       setProgress(0);
       setError(null);
@@ -131,16 +142,18 @@ export function useExporter(): UseExporterReturn {
         if (mountedRef.current) setError(err instanceof Error ? err : new Error(String(err)));
         return false;
       } finally {
-        if (mountedRef.current) setLoading(false);
+        activeCountRef.current = Math.max(0, activeCountRef.current - 1);
+        if (mountedRef.current) setLoading(activeCountRef.current > 0);
       }
     },
     [initialized],
   );
 
-  /** 包装异步导出操作 */
+  /** 包装异步导出操作（activeCount 引用计数防止并发任务提前结束 loading） */
   const wrapAsync = useCallback(
     async (fn: () => Promise<void>): Promise<boolean> => {
       if (!initialized || !wasmModule) return false;
+      activeCountRef.current += 1;
       setLoading(true);
       setProgress(0);
       setError(null);
@@ -152,7 +165,8 @@ export function useExporter(): UseExporterReturn {
         if (mountedRef.current) setError(err instanceof Error ? err : new Error(String(err)));
         return false;
       } finally {
-        if (mountedRef.current) setLoading(false);
+        activeCountRef.current = Math.max(0, activeCountRef.current - 1);
+        if (mountedRef.current) setLoading(activeCountRef.current > 0);
       }
     },
     [initialized],
@@ -166,7 +180,7 @@ export function useExporter(): UseExporterReturn {
           options.filename,
           options.format,
           options.excludeHidden,
-          createProgressCallback(),
+          createProgressCallback(options.onProgress),
           options.withBom,
           options.strictProgressCallback,
           options.headerStyle,
@@ -180,13 +194,27 @@ export function useExporter(): UseExporterReturn {
   const exportData = useCallback(
     (data: DataRow[], options?: ExportDataOptions) => {
       return wrapSync(() => {
-        const opts = options
-          ? { ...options, progressCallback: options.progressCallback ?? createProgressCallback() }
-          : { progressCallback: createProgressCallback() };
+        const opts: ExportDataOptions = {
+          ...options,
+          progressCallback: createProgressCallback(options?.progressCallback),
+        };
         wasmModule!.export_data(data, opts);
       });
     },
     [wrapSync, createProgressCallback],
+  );
+
+  const exportDataStreaming = useCallback(
+    async (data: DataRow[], options?: ExportStreamingOptions) => {
+      return await wrapAsync(async () => {
+        const opts: ExportStreamingOptions = {
+          ...options,
+          progressCallback: createProgressCallback(options?.progressCallback),
+        };
+        await wasmModule!.export_data_streaming(data, opts);
+      });
+    },
+    [wrapAsync, createProgressCallback],
   );
 
   const exportTablesXlsx = useCallback(
@@ -195,7 +223,7 @@ export function useExporter(): UseExporterReturn {
         wasmModule!.export_tables_xlsx(
           options.sheets,
           options.filename,
-          createProgressCallback(),
+          createProgressCallback(options.onProgress),
           options.strictProgressCallback,
           options.headerStyle,
           options.cellStyle,
@@ -214,7 +242,7 @@ export function useExporter(): UseExporterReturn {
           options.filename,
           options.batchSize,
           options.excludeHidden,
-          createProgressCallback(),
+          createProgressCallback(options.onProgress),
           options.withBom,
           options.strictProgressCallback,
         );
@@ -232,7 +260,7 @@ export function useExporter(): UseExporterReturn {
           options.filename,
           options.batchSize,
           options.excludeHidden,
-          createProgressCallback(),
+          createProgressCallback(options.onProgress),
           options.strictProgressCallback,
           options.headerStyle,
           options.cellStyle,
@@ -249,7 +277,7 @@ export function useExporter(): UseExporterReturn {
           options.sheets,
           options.filename,
           options.batchSize,
-          createProgressCallback(),
+          createProgressCallback(options.onProgress),
           options.strictProgressCallback,
           options.headerStyle,
           options.cellStyle,
@@ -266,6 +294,7 @@ export function useExporter(): UseExporterReturn {
     error,
     exportTable,
     exportData,
+    exportDataStreaming,
     exportTablesXlsx,
     exportCsvBatch,
     exportXlsxBatch,

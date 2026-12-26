@@ -11,9 +11,12 @@ importers:
       '@bsg-export/types':
         specifier: file:../types
         version: file:../types
+      '@bsg-export/worker':
+        specifier: file:../worker
+        version: file:../worker(belobog-stellar-grid@1.1.10)
       belobog-stellar-grid:
-        specifier: '>=1.0.0'
-        version: 1.0.9
+        specifier: '>=1.1.10'
+        version: 1.1.10
     devDependencies:
       svelte:
         specifier: ^5.34.7
@@ -26,6 +29,11 @@ packages:
 
   '@bsg-export/types@file:../types':
     resolution: {directory: ../types, type: directory}
+
+  '@bsg-export/worker@file:../worker':
+    resolution: {directory: ../worker, type: directory}
+    peerDependencies:
+      belobog-stellar-grid: '>=1.1.10'
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -67,8 +75,8 @@ packages:
     resolution: {integrity: sha512-qIj0G9wZbMGNLjLmg1PT6v2mE9AH2zlnADJD/2tC6E00hgmhUOfEB6greHPAfLRSufHqROIUTkw6E+M3lH0PTQ==}
     engines: {node: '>= 0.4'}
 
-  belobog-stellar-grid@1.0.9:
-    resolution: {integrity: sha512-rU80L7puo7Zer/5c/G0I8qz8MjjWDRYCyJdFOoeuSDPAsS3SjLQp0T6RwrveI9dKHcJtEE1fpPQRKM0mqY5brQ==}
+  belobog-stellar-grid@1.1.10:
+    resolution: {integrity: sha512-m7fJk98rcrQtU5A3yByPkXpYv7wDJczDt/xfg6PNZAtA329fHUH34suX+mnK1vrjlfEPk38LIQLGBeQLy/oyEA==}
 
   clsx@2.1.1:
     resolution: {integrity: sha512-eYm0QWBtUrBWZWG0d386OGAw16Z995PiOVo2B7bjWSbHedGl5e0ZWaq65kOGgUSNesEIDkB9ISbTg/JK9dhCZA==}
@@ -108,6 +116,11 @@ snapshots:
 
   '@bsg-export/types@file:../types': {}
 
+  '@bsg-export/worker@file:../worker(belobog-stellar-grid@1.1.10)':
+    dependencies:
+      '@bsg-export/types': file:../types
+      belobog-stellar-grid: 1.1.10
+
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:
       '@jridgewell/sourcemap-codec': 1.5.5
@@ -141,7 +154,7 @@ snapshots:
 
   axobject-query@4.1.0: {}
 
-  belobog-stellar-grid@1.0.9: {}
+  belobog-stellar-grid@1.1.10: {}
 
   clsx@2.1.1: {}
 

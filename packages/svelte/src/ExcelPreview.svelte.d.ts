@@ -7,7 +7,7 @@ export interface ExcelPreviewProps {
   loading?: boolean;
   /** 错误信息 */
   error?: string | null;
-  /** HTML 输出 */
+  /** HTML 输出（仅限传入 parseExcelToHtml 生成的安全 HTML，请勿传入不受信任的原始 HTML） */
   html?: string | null;
   /** 工作表列表 */
   sheets?: SheetInfo[];
@@ -15,6 +15,10 @@ export interface ExcelPreviewProps {
   activeSheet?: number;
   /** 表格容器最大高度 */
   maxHeight?: string | number;
+  /** 容器 CSS class */
+  class?: string;
+  /** 容器内联样式 */
+  style?: string;
 }
 
 /** ExcelPreview 组件的事件 */

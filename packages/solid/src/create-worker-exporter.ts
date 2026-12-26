@@ -2,7 +2,7 @@
  * createWorkerExporter - Worker 线程导出管理 Primitive
  *
  * 将 CSV/XLSX 生成移至 Worker 线程，主线程不阻塞。
- * 用户需要传入一个创建 Worker 实例的工厂函数。
+ * 底层直接复用 `@bsg-export/worker` 的消息协议与安全下载实现。
  *
  * @example
  * ```tsx
@@ -26,11 +26,13 @@
  */
 
 import { createSignal, onMount, onCleanup, type Accessor } from 'solid-js';
-import type {
-  ExportDataOptions,
-  ProgressCallback,
-  DataRow,
-} from '@bsg-export/types';
+import type { ExportDataOptions, DataRow } from '@bsg-export/types';
+import {
+  ExportWorker,
+  downloadFile,
+  prepareDownloadFilename,
+  type ExportWorkerOptions,
+} from '@bsg-export/worker';
 
 /** createWorkerExporter 返回值 */
 export interface CreateWorkerExporterReturn {
@@ -43,42 +45,19 @@ export interface CreateWorkerExporterReturn {
   /** 错误信息 */
   error: Accessor<Error | null>;
   /** 在 Worker 中生成文件并触发下载 */
-  exportData: (data: DataRow[], options?: Omit<ExportDataOptions, 'progressCallback'>) => Promise<boolean>;
+  exportData: (
+    data: DataRow[],
+    options?: Omit<ExportDataOptions, 'progressCallback'>,
+    workerOptions?: ExportWorkerOptions,
+  ) => Promise<boolean>;
   /** 在 Worker 中生成文件字节（不触发下载） */
-  generateBytes: (data: DataRow[], options?: Omit<ExportDataOptions, 'progressCallback'>) => Promise<Uint8Array | null>;
+  generateBytes: (
+    data: DataRow[],
+    options?: Omit<ExportDataOptions, 'progressCallback'>,
+    workerOptions?: ExportWorkerOptions,
+  ) => Promise<Uint8Array | null>;
   /** 销毁 Worker */
   terminate: () => void;
-}
-
-// ---- Worker 消息协议（与 @bsg-export/worker 的 worker.ts 对齐） ----
-
-/** Worker 请求消息 */
-interface WorkerRequest {
-  type: 'init' | 'generate';
-  id: string;
-  data?: unknown;
-  options?: Record<string, unknown>;
-}
-
-/** Worker 响应消息 */
-interface WorkerResponse {
-  type: 'ready' | 'result' | 'error' | 'progress';
-  id: string;
-  bytes?: ArrayBuffer;
-  message?: string;
-  progress?: number;
-}
-
-/** 待处理的请求 */
-interface PendingRequest {
-  resolve: (value: ArrayBuffer) => void;
-  reject: (reason: Error) => void;
-  onProgress?: ProgressCallback;
-}
-
-let requestCounter = 0;
-function generateId(): string {
-  return `req_${++requestCounter}_${Date.now()}`;
 }
 
 /**
@@ -95,69 +74,27 @@ export function createWorkerExporter(createWorker: () => Worker): CreateWorkerEx
   const [progress, setProgress] = createSignal(0);
   const [error, setError] = createSignal<Error | null>(null);
 
-  let worker: Worker | null = null;
-  const pending = new Map<string, PendingRequest>();
+  let manager: ExportWorker | null = null;
   let alive = true;
-
-  /** 处理 Worker 消息 */
-  const handleMessage = (event: MessageEvent<WorkerResponse>) => {
-    if (!alive) return;
-    const { type, id, bytes, message, progress: prog } = event.data;
-    const req = pending.get(id);
-    if (!req) return;
-
-    switch (type) {
-      case 'ready':
-        pending.delete(id);
-        req.resolve(new ArrayBuffer(0));
-        break;
-      case 'result':
-        pending.delete(id);
-        req.resolve(bytes!);
-        break;
-      case 'error':
-        pending.delete(id);
-        req.reject(new Error(message ?? '未知错误'));
-        break;
-      case 'progress':
-        if (req.onProgress && prog !== undefined) {
-          req.onProgress(prog);
-        }
-        break;
-    }
-  };
-
-  /** 处理 Worker 错误 */
-  const handleError = (event: ErrorEvent) => {
-    if (!alive) return;
-    const err = new Error(`Worker 错误: ${event.message}`);
-    for (const [id, req] of pending) {
-      req.reject(err);
-      pending.delete(id);
-    }
-    setError(err);
-  };
+  let activeCount = 0;
 
   onMount(() => {
-    worker = createWorker();
-    worker.addEventListener('message', handleMessage);
-    worker.addEventListener('error', handleError);
-
-    // 发送 init 消息
-    const id = generateId();
-    const initPromise = new Promise<ArrayBuffer>((resolve, reject) => {
-      pending.set(id, { resolve, reject });
+    manager = new ExportWorker(createWorker(), {
+      onError: (err) => {
+        if (alive) {
+          setInitialized(false);
+          setError(err);
+        }
+      },
+      onMessageError: (err) => {
+        if (alive) {
+          setError(err);
+        }
+      },
     });
 
-    const request: WorkerRequest = { type: 'init', id };
-    try {
-      worker.postMessage(request);
-    } catch (err) {
-      pending.get(id)?.reject(err instanceof Error ? err : new Error(String(err)));
-      pending.delete(id);
-    }
-
-    initPromise
+    manager
+      .init()
       .then(() => {
         if (alive) setInitialized(true);
       })
@@ -168,94 +105,49 @@ export function createWorkerExporter(createWorker: () => Worker): CreateWorkerEx
 
   onCleanup(() => {
     alive = false;
-    // 拒绝所有待处理请求
-    for (const [, req] of pending) {
-      req.reject(new Error('组件已卸载'));
-    }
-    pending.clear();
-    worker?.terminate();
-    worker = null;
+    manager?.terminate('组件已卸载');
+    manager = null;
   });
-
-  /** 向 Worker 发送生成请求 */
-  const sendGenerate = (
-    data: DataRow[],
-    options?: Omit<ExportDataOptions, 'progressCallback'>,
-  ): Promise<ArrayBuffer> => {
-    if (!worker) return Promise.reject(new Error('Worker 未创建'));
-
-    return new Promise<ArrayBuffer>((resolve, reject) => {
-      const id = generateId();
-      pending.set(id, {
-        resolve,
-        reject,
-        onProgress: (p: number) => {
-          if (alive) setProgress(p);
-        },
-      });
-
-      try {
-        const safeOptions = { ...options } as ExportDataOptions;
-        delete safeOptions.progressCallback;
-        const request: WorkerRequest = {
-          type: 'generate',
-          id,
-          data,
-          options: safeOptions as Record<string, unknown>,
-        };
-        worker!.postMessage(request);
-      } catch (err) {
-        pending.delete(id);
-        reject(err instanceof Error ? err : new Error(String(err)));
-      }
-    });
-  };
-
-  /** 在主线程触发文件下载 */
-  const downloadFile = (
-    bytes: Uint8Array,
-    filename?: string,
-    format?: number,
-  ) => {
-    const isXlsx = format === 1;
-    const mimeType = isXlsx
-      ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-      : 'text/csv;charset=utf-8';
-    const defaultExt = isXlsx ? 'xlsx' : 'csv';
-    let finalFilename = filename ?? `export.${defaultExt}`;
-    if (!finalFilename.endsWith(`.${defaultExt}`)) {
-      finalFilename = `${finalFilename}.${defaultExt}`;
-    }
-
-    const blob = new Blob([bytes.buffer as ArrayBuffer], { type: mimeType });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = finalFilename;
-    anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
-  };
 
   /** 在 Worker 中生成文件并触发下载 */
   const exportData = async (
     data: DataRow[],
     options?: Omit<ExportDataOptions, 'progressCallback'>,
+    workerOptions?: ExportWorkerOptions,
   ): Promise<boolean> => {
-    if (!initialized()) return false;
+    if (!initialized() || !manager) return false;
+    activeCount += 1;
     setLoading(true);
     setProgress(0);
     setError(null);
     try {
-      const buffer = await sendGenerate(data, options);
-      const bytes = new Uint8Array(buffer);
-      downloadFile(bytes, options?.filename, options?.format);
-      if (alive) setProgress(100);
+      const isXlsx = options?.format === 1;
+      const defaultExt = isXlsx ? 'xlsx' : 'csv';
+      const safeFilename = prepareDownloadFilename(
+        options?.filename,
+        `export.${defaultExt}`,
+        defaultExt,
+      );
+
+      const bytes = await manager.generateBytes(data, options, {
+        onProgress: (p: number) => {
+          if (alive) setProgress(p);
+          workerOptions?.onProgress?.(p);
+        },
+      });
+
+      // 异步等待返回后若组件已卸载，严禁触发浏览器下载
+      if (!alive) return false;
+
+      downloadFile(bytes, safeFilename, options?.format);
+      setProgress(100);
       return true;
     } catch (err) {
       if (alive) setError(err instanceof Error ? err : new Error(String(err)));
       return false;
     } finally {
-      if (alive) setLoading(false);
+      activeCount = Math.max(0, activeCount - 1);
+      if (alive) setLoading(activeCount > 0);
     }
   };
 
@@ -263,31 +155,35 @@ export function createWorkerExporter(createWorker: () => Worker): CreateWorkerEx
   const generateBytes = async (
     data: DataRow[],
     options?: Omit<ExportDataOptions, 'progressCallback'>,
+    workerOptions?: ExportWorkerOptions,
   ): Promise<Uint8Array | null> => {
-    if (!initialized()) return null;
+    if (!initialized() || !manager) return null;
+    activeCount += 1;
     setLoading(true);
     setProgress(0);
     setError(null);
     try {
-      const buffer = await sendGenerate(data, options);
+      const bytes = await manager.generateBytes(data, options, {
+        onProgress: (p: number) => {
+          if (alive) setProgress(p);
+          workerOptions?.onProgress?.(p);
+        },
+      });
       if (alive) setProgress(100);
-      return new Uint8Array(buffer);
+      return bytes;
     } catch (err) {
       if (alive) setError(err instanceof Error ? err : new Error(String(err)));
       return null;
     } finally {
-      if (alive) setLoading(false);
+      activeCount = Math.max(0, activeCount - 1);
+      if (alive) setLoading(activeCount > 0);
     }
   };
 
   /** 手动销毁 Worker */
   const terminate = () => {
-    for (const [, req] of pending) {
-      req.reject(new Error('Worker 已被手动销毁'));
-    }
-    pending.clear();
-    worker?.terminate();
-    worker = null;
+    manager?.terminate('Worker 已被手动销毁');
+    manager = null;
     if (alive) setInitialized(false);
   };
 

@@ -1,8 +1,9 @@
 import { SvelteComponent } from 'svelte';
-import type { ExportFormat } from '@bsg-export/types';
+import type { HTMLButtonAttributes } from 'svelte/elements';
+import type { CellStyle, ExportFormat } from '@bsg-export/types';
 
-/** ExportButton 组件的 Props */
-export interface ExportButtonProps {
+/** ExportButton 组件的 Props（继承原生 button 属性，支持覆盖 type/class/style 等） */
+export interface ExportButtonProps extends Omit<HTMLButtonAttributes, 'on:error'> {
   /** 要导出的 HTML 表格元素的 ID */
   tableId: string;
   /** 导出文件名 */
@@ -13,6 +14,12 @@ export interface ExportButtonProps {
   excludeHidden?: boolean;
   /** 是否添加 UTF-8 BOM（仅 CSV 有效） */
   withBom?: boolean;
+  /** 进度回调失败时是否中断导出 */
+  strictProgressCallback?: boolean;
+  /** 全局表头样式（仅 XLSX 有效） */
+  headerStyle?: CellStyle;
+  /** 全局数据行样式（仅 XLSX 有效） */
+  cellStyle?: CellStyle;
   /** 是否禁用按钮 */
   disabled?: boolean;
   /** 初始化中的提示文本 */

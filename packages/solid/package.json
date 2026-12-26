@@ -34,11 +34,12 @@
     "directory": "packages/solid"
   },
   "peerDependencies": {
-    "belobog-stellar-grid": ">=1.0.0",
+    "belobog-stellar-grid": ">=1.1.10",
     "solid-js": ">=1.8.0"
   },
   "dependencies": {
-    "@bsg-export/types": "file:../types"
+    "@bsg-export/types": "file:../types",
+    "@bsg-export/worker": "file:../worker"
   },
   "devDependencies": {
     "solid-js": "^1.9.7",

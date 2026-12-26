@@ -12,7 +12,7 @@
  */
 
 import React from 'react';
-import type { ExportFormat } from '@bsg-export/types';
+import type { CellStyle, ExportFormat } from '@bsg-export/types';
 import { useExporter } from './use-exporter';
 
 /** ExportButton 组件的 Props */
@@ -28,6 +28,12 @@ export interface ExportButtonProps
   excludeHidden?: boolean;
   /** 是否添加 UTF-8 BOM（仅 CSV 有效） */
   withBom?: boolean;
+  /** 进度回调失败时是否中断导出 */
+  strictProgressCallback?: boolean;
+  /** 全局表头样式（仅 XLSX 有效） */
+  headerStyle?: CellStyle;
+  /** 全局数据行样式（仅 XLSX 有效） */
+  cellStyle?: CellStyle;
   /** 导出成功回调 */
   onExportSuccess?: () => void;
   /** 导出失败回调 */
@@ -44,6 +50,7 @@ export interface ExportButtonProps
  * 导出按钮组件
  *
  * 封装了 WASM 初始化和导出逻辑，通过 props 配置导出参数。
+ * 默认使用 `type="button"` 防止在表单内误触发提交，并支持通过 props 显式覆盖。
  */
 export function ExportButton({
   tableId,
@@ -51,6 +58,9 @@ export function ExportButton({
   format,
   excludeHidden,
   withBom,
+  strictProgressCallback,
+  headerStyle,
+  cellStyle,
   onExportSuccess,
   onExportError,
   onExportProgress,
@@ -58,25 +68,41 @@ export function ExportButton({
   loadingText = '导出中 {progress}%',
   children = '导出',
   disabled,
+  onClick,
   ...buttonProps
 }: ExportButtonProps) {
   const { initialized, loading, progress, error, exportTable } = useExporter();
 
-  React.useEffect(() => {
-    if (error && onExportError) {
-      onExportError(error);
-    }
-  }, [error, onExportError]);
+  // 使用 ref 持有最新回调，避免父组件传入内联函数导致重渲染重复触发 effect
+  const onExportSuccessRef = React.useRef(onExportSuccess);
+  onExportSuccessRef.current = onExportSuccess;
+  const onExportErrorRef = React.useRef(onExportError);
+  onExportErrorRef.current = onExportError;
+  const onExportProgressRef = React.useRef(onExportProgress);
+  onExportProgressRef.current = onExportProgress;
+  const onClickRef = React.useRef(onClick);
+  onClickRef.current = onClick;
+
+  // 跳过首次挂载时的初始 progress=0，避免尚未导出就触发进度回调
+  const isFirstProgressRef = React.useRef(true);
 
   React.useEffect(() => {
-    if (onExportProgress) {
-      onExportProgress(progress);
+    if (error) {
+      onExportErrorRef.current?.(error);
     }
-  }, [progress, onExportProgress]);
+  }, [error]);
+
+  React.useEffect(() => {
+    if (isFirstProgressRef.current) {
+      isFirstProgressRef.current = false;
+      return;
+    }
+    onExportProgressRef.current?.(progress);
+  }, [progress]);
 
   const handleClick = React.useCallback(
     (e: React.MouseEvent<HTMLButtonElement>) => {
-      buttonProps.onClick?.(e);
+      onClickRef.current?.(e);
       if (e.defaultPrevented) return;
 
       const success = exportTable({
@@ -85,14 +111,27 @@ export function ExportButton({
         format,
         excludeHidden,
         withBom,
+        strictProgressCallback,
+        headerStyle,
+        cellStyle,
       });
 
       // 导出成功回调（同步导出完成后检查返回值）
-      if (success && onExportSuccess) {
-        onExportSuccess();
+      if (success) {
+        onExportSuccessRef.current?.();
       }
     },
-    [tableId, filename, format, excludeHidden, withBom, exportTable, onExportSuccess, buttonProps],
+    [
+      tableId,
+      filename,
+      format,
+      excludeHidden,
+      withBom,
+      strictProgressCallback,
+      headerStyle,
+      cellStyle,
+      exportTable,
+    ],
   );
 
   /** 渲染按钮文本 */
@@ -104,6 +143,7 @@ export function ExportButton({
 
   return (
     <button
+      type="button"
       {...buttonProps}
       disabled={disabled || !initialized || loading}
       onClick={handleClick}

@@ -45,11 +45,12 @@
     "directory": "packages/svelte"
   },
   "peerDependencies": {
-    "belobog-stellar-grid": ">=1.0.0",
+    "belobog-stellar-grid": ">=1.1.10",
     "svelte": ">=4.0.0"
   },
   "dependencies": {
-    "@bsg-export/types": "file:../types"
+    "@bsg-export/types": "file:../types",
+    "@bsg-export/worker": "file:../worker"
   },
   "devDependencies": {
     "svelte": "^5.34.7",
