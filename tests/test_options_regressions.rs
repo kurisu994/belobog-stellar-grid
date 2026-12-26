@@ -1,7 +1,9 @@
 //! 公开 WASM 入口的参数校验回归，实际调用生产解析路径。
 #![cfg(target_arch = "wasm32")]
 
-use belobog_stellar_grid::{export_tables_xlsx, generate_data_bytes, parse_excel_to_json};
+use belobog_stellar_grid::{
+    export_tables_xlsx, generate_data_bytes, parse_excel_to_html, parse_excel_to_json,
+};
 use js_sys::{Array, Function, Object, Reflect};
 use wasm_bindgen::JsValue;
 use wasm_bindgen_test::wasm_bindgen_test;
@@ -55,9 +57,25 @@ fn test_options_preview_rejects_invalid_number_before_parsing_file() {
         ("maxRows", 0.0),
         ("maxCols", f64::INFINITY),
     ] {
-        let error = parse_excel_to_json(&[], option(name, invalid)).unwrap_err();
+        let error = parse_excel_to_json(&[], Some(option(name, invalid))).unwrap_err();
         assert!(error.as_string().unwrap().contains(name));
     }
+}
+
+#[wasm_bindgen_test]
+fn test_options_preview_accepts_omitted_options() {
+    // 省略 options (None) 时可正常进入解析流程，不应触发选项解析错误
+    let html_err = parse_excel_to_html(&[], None)
+        .unwrap_err()
+        .as_string()
+        .unwrap();
+    assert!(!html_err.contains("读取属性"), "{html_err}");
+
+    let json_err = parse_excel_to_json(&[], None)
+        .unwrap_err()
+        .as_string()
+        .unwrap();
+    assert!(!json_err.contains("读取属性"), "{json_err}");
 }
 
 #[wasm_bindgen_test]
@@ -76,7 +94,7 @@ fn test_options_getters_propagate_for_export_preview_and_sheet_config() {
             .call0(&JsValue::NULL)
             .unwrap();
     assert!(
-        parse_excel_to_json(&[], preview)
+        parse_excel_to_json(&[], Some(preview))
             .unwrap_err()
             .as_string()
             .unwrap()

@@ -1,3 +1,8 @@
+//! 通用工具函数模块
+//!
+//! 提供 panic 钩子、CSV 公式注入转义、DOM 可见性检查、JS 属性安全读取、
+//! 进度上报及事件循环让出等基础设施能力。
+
 /// 设置 panic 钩子
 ///
 /// 启用 `console_error_panic_hook` 后，当 WASM 代码 panic 时，
@@ -12,11 +17,18 @@ pub fn set_panic_hook() {
 
 /// 防止 CSV 注入攻击
 ///
-/// 如果字段以 `=`, `+`, `-`, `@`, `\t`, `\r` 开头，则在前面添加单引号 `'`。
-/// 会先剥离前导 BOM（`\u{FEFF}`），避免 Excel 去 BOM 后仍触发公式注入。
+/// 先剥离前导 BOM（`\u{FEFF}`），再检查：
+/// 1. 首字符为 `=`, `+`, `-`, `@`, `\t`, `\r`, `\n` 之一；
+/// 2. 剥离前导空白（空格/制表/换行等）后的首字符为 `=`, `+`, `-`, `@` 之一
+///    （覆盖树形缩进后的 `"    =CMD()"` 等绕过载荷）。
+///
+/// 命中任一条件时前置单引号 `'` 转义；普通安全文本零拷贝返回。
 pub fn escape_csv_injection(text: &str) -> std::borrow::Cow<'_, str> {
     let stripped = text.trim_start_matches('\u{FEFF}');
-    if stripped.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+    let starts_dangerous = stripped.starts_with(['=', '+', '-', '@', '\t', '\r', '\n']);
+    let trimmed_starts_formula = stripped.trim_start().starts_with(['=', '+', '-', '@']);
+
+    if starts_dangerous || trimmed_starts_formula {
         format!("'{}", stripped).into()
     } else if stripped.len() != text.len() {
         stripped.to_string().into()
@@ -25,26 +37,50 @@ pub fn escape_csv_injection(text: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-/// 检查元素是否隐藏 (display: none)
-pub fn is_element_hidden(element: &web_sys::Element) -> bool {
-    let window = match web_sys::window() {
-        Some(w) => w,
-        None => return false,
-    };
+/// 仅检查元素自身的 computed display 是否为 `none`（不沿祖先遍历）
+pub(crate) fn is_self_hidden(window: &web_sys::Window, element: &web_sys::Element) -> bool {
+    if let Ok(Some(style)) = window.get_computed_style(element) {
+        if let Ok(display) = style.get_property_value("display") {
+            return display == "none";
+        }
+    }
+    false
+}
 
-    // 子元素的 computed display 不反映祖先 display:none，必须沿祖先检查。
+/// 从指定元素向上检查到 `stop_exclusive`（不含）为止是否存在 `display: none`
+pub(crate) fn is_hidden_up_to(
+    window: &web_sys::Window,
+    element: &web_sys::Element,
+    stop_exclusive: Option<&web_sys::Element>,
+) -> bool {
     let mut current = Some(element.clone());
     while let Some(node) = current {
-        if let Ok(Some(style)) = window.get_computed_style(&node) {
-            if let Ok(display) = style.get_property_value("display") {
-                if display == "none" {
-                    return true;
-                }
-            }
+        if stop_exclusive.is_some_and(|stop| &node == stop) {
+            break;
+        }
+        if is_self_hidden(window, &node) {
+            return true;
         }
         current = node.parent_element();
     }
     false
+}
+
+/// 检查元素及其祖先链上是否存在 `display: none`
+pub(crate) fn is_element_or_ancestors_hidden(
+    window: &web_sys::Window,
+    element: &web_sys::Element,
+) -> bool {
+    is_hidden_up_to(window, element, None)
+}
+
+/// 检查元素是否隐藏 (display: none)，含祖先元素检查（通用回退入口）
+#[allow(dead_code)]
+pub fn is_element_hidden(element: &web_sys::Element) -> bool {
+    let Some(window) = web_sys::window() else {
+        return false;
+    };
+    is_element_or_ancestors_hidden(&window, element)
 }
 
 /// 读取 JavaScript 属性，保留 getter 抛错而不是静默回退为缺省值。
@@ -152,12 +188,13 @@ pub(crate) fn ensure_external_tbody(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::borrow::Cow;
 
     #[test]
-    fn test_escape_csv_injection_tab() {
-        let tab_injection = "\tCOMMAND";
-        let escaped = escape_csv_injection(tab_injection);
-        assert_eq!(escaped, "'\tCOMMAND");
+    fn test_escape_csv_injection_tab_and_newline() {
+        assert_eq!(escape_csv_injection("\tCOMMAND"), "'\tCOMMAND");
+        assert_eq!(escape_csv_injection("\rCOMMAND"), "'\rCOMMAND");
+        assert_eq!(escape_csv_injection("\nCOMMAND"), "'\nCOMMAND");
     }
 
     #[test]
@@ -166,12 +203,23 @@ mod tests {
         assert_eq!(escape_csv_injection("+cmd"), "'+cmd");
         assert_eq!(escape_csv_injection("-cmd"), "'-cmd");
         assert_eq!(escape_csv_injection("@cmd"), "'@cmd");
-        assert_eq!(escape_csv_injection("safe"), "safe");
+        assert_eq!(escape_csv_injection("safe"), Cow::Borrowed("safe"));
     }
 
     #[test]
-    fn test_escape_csv_injection_bom_prefix() {
+    fn test_escape_csv_injection_leading_whitespace_and_bom() {
+        // 树形 indentColumn 缩进后的公式载荷也必须转义
+        assert_eq!(escape_csv_injection("    =CMD()"), "'    =CMD()");
+        assert_eq!(escape_csv_injection("  +1+1"), "'  +1+1");
+        assert_eq!(escape_csv_injection("  -100"), "'  -100");
+        assert_eq!(escape_csv_injection("  @SUM(A1)"), "'  @SUM(A1)");
         assert_eq!(escape_csv_injection("\u{FEFF}=cmd"), "'=cmd");
+        assert_eq!(escape_csv_injection("\u{FEFF}    =CMD()"), "'    =CMD()");
         assert_eq!(escape_csv_injection("\u{FEFF}safe"), "safe");
+        // 普通缩进文本不应误加引号且零拷贝
+        assert!(matches!(
+            escape_csv_injection("    普通子节点"),
+            Cow::Borrowed("    普通子节点")
+        ));
     }
 }

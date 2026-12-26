@@ -1,10 +1,12 @@
 /// Excel XLSX 导出模块
 ///
-/// 提供 Excel XLSX 格式的表格导出功能，支持单元格样式
+/// 提供 Excel XLSX 格式的单表与多表字节生成及下载触发功能，
+/// 严格遵循「一律 write_string 纯文本写入」防公式注入契约。
 use super::style::StyleSheet;
-use super::table_extractor::TableData;
+use super::table_extractor::{MergeOccupancy, TableData};
 use crate::resource::trigger_bytes_download;
 use crate::utils::report_progress;
+use crate::validation::validate_download_filename_js;
 use rust_xlsxwriter::{Format, Workbook, Worksheet};
 use std::collections::HashMap;
 use wasm_bindgen::prelude::*;
@@ -55,7 +57,7 @@ fn resolve_freeze_pane(
     }
 }
 
-/// 应用列宽配置
+/// 应用列宽配置：先在 `usize` 下校验列号上限与有限范围再转 `u16`
 fn apply_column_widths(
     worksheet: &mut Worksheet,
     style_sheet: Option<&StyleSheet>,
@@ -63,6 +65,15 @@ fn apply_column_widths(
     if let Some(ss) = style_sheet {
         for (col_idx, width) in ss.column_widths.iter().enumerate() {
             if let Some(w) = width {
+                if col_idx > EXCEL_MAX_COL as usize {
+                    return Err(JsValue::from_str("列数超过 Excel 限制 (16384)"));
+                }
+                if !w.is_finite() || !(0.0..=255.0).contains(w) {
+                    return Err(JsValue::from_str(&format!(
+                        "第 {} 列的列宽必须是 0 到 255 之间的有限数值",
+                        col_idx + 1
+                    )));
+                }
                 worksheet
                     .set_column_width(col_idx as u16, *w)
                     .map_err(|e| JsValue::from_str(&format!("设置列宽失败: {}", e)))?;
@@ -72,13 +83,21 @@ fn apply_column_widths(
     Ok(())
 }
 
-/// 应用合并单元格，并保留样式
+/// 应用合并单元格，先净化潜在重叠并保留首单元格样式
 fn apply_merge_ranges(
     worksheet: &mut Worksheet,
     table_data: &TableData,
     style_sheet: Option<&StyleSheet>,
 ) -> Result<(), JsValue> {
-    for merge in &table_data.merge_ranges {
+    let safe_merges = MergeOccupancy::sanitize_merge_ranges(&table_data.merge_ranges);
+    for merge in &safe_merges {
+        if merge.last_row > EXCEL_MAX_ROW {
+            return Err(JsValue::from_str("合并区域行数超过 Excel 限制 (1048576)"));
+        }
+        if merge.last_col > EXCEL_MAX_COL {
+            return Err(JsValue::from_str("合并区域列数超过 Excel 限制 (16384)"));
+        }
+
         let text = table_data
             .rows
             .get(merge.first_row as usize)
@@ -112,13 +131,19 @@ fn apply_merge_ranges(
     Ok(())
 }
 
-/// 将单个工作表的数据/合并/冻结写入 worksheet（供单表与多表复用）
+/// 将单个工作表的数据/合并/冻结写入 worksheet（供单表、多表与分批复用）
+///
+/// 严格使用 `write_string` / `write_string_with_format`，杜绝公式注入求值。
 fn write_sheet(
     worksheet: &mut Worksheet,
     table_data: &TableData,
     freeze_pane: Option<(u32, u16)>,
     progress: Option<SheetProgress<'_>>,
 ) -> Result<(), JsValue> {
+    if !table_data.has_effective_cells() {
+        return Err(JsValue::from_str("没有可导出的数据"));
+    }
+
     let style_sheet = table_data.style_sheet.as_ref();
     apply_column_widths(worksheet, style_sheet)?;
 
@@ -130,7 +155,6 @@ fn write_sheet(
     let mut data_fmt_cache: HashMap<u16, Option<Format>> = HashMap::new();
 
     for (i, row_data) in table_data.rows.iter().enumerate() {
-        // 在 usize 下比较，避免先 as u32 造成截断后漏检
         if i > EXCEL_MAX_ROW as usize {
             return Err(JsValue::from_str("行数超过 Excel 限制 (1048576)"));
         }
@@ -139,7 +163,6 @@ fn write_sheet(
         let row = i as u32;
 
         for (j, cell_text) in row_data.iter().enumerate() {
-            // 同上：在 usize 下比较，避免 as u16 截断
             if j > EXCEL_MAX_COL as usize {
                 return Err(JsValue::from_str("列数超过 Excel 限制 (16384)"));
             }
@@ -199,24 +222,16 @@ fn write_sheet(
 }
 
 /// 生成 XLSX 文件字节（不触发下载）
-///
-/// 仅生成 Excel 格式的字节数据，供 Worker 等场景使用。
-///
-/// # 参数
-/// * `table_data` - 表格数据（包含单元格数据、合并区域和可选样式表）
-/// * `progress_callback` - 可选的进度回调函数
-/// * `strict_progress` - 是否启用严格进度回调模式
-/// * `freeze_pane` - 可选的冻结窗格位置 (freeze_row, freeze_col)，为 None 时自动根据 header_row_count 冻结
-///
-/// # 返回值
-/// * `Ok(Vec<u8>)` - 生成的 XLSX 字节
-/// * `Err(JsValue)` - 生成失败
 pub fn generate_xlsx_bytes(
     table_data: &TableData,
     progress_callback: Option<&js_sys::Function>,
     strict_progress: bool,
     freeze_pane: Option<(u32, u16)>,
 ) -> Result<Vec<u8>, JsValue> {
+    if !table_data.has_effective_cells() {
+        return Err(JsValue::from_str("没有可导出的数据"));
+    }
+
     if let Some(callback) = progress_callback {
         report_progress(callback, 0.0, strict_progress)?;
     }
@@ -241,8 +256,8 @@ pub fn generate_xlsx_bytes(
         .save_to_buffer()
         .map_err(|e| JsValue::from_str(&format!("生成 Excel 文件失败: {}", e)))?;
 
-    if xlsx_bytes.is_empty() {
-        return Err(JsValue::from_str("没有可导出的数据"));
+    if let Some(callback) = progress_callback {
+        report_progress(callback, 100.0, strict_progress)?;
     }
 
     Ok(xlsx_bytes)
@@ -256,6 +271,8 @@ pub fn export_as_xlsx(
     strict_progress: bool,
     freeze_pane: Option<(u32, u16)>,
 ) -> Result<(), JsValue> {
+    validate_download_filename_js(filename.as_deref(), "table_export.xlsx", "xlsx")?;
+
     let xlsx_bytes = generate_xlsx_bytes(
         &table_data,
         progress_callback.as_ref(),
@@ -274,6 +291,15 @@ pub fn generate_xlsx_multi_bytes(
 ) -> Result<Vec<u8>, JsValue> {
     if sheets_data.is_empty() {
         return Err(JsValue::from_str("没有可导出的工作表数据"));
+    }
+
+    for (sheet_name, table_data) in sheets_data {
+        if !table_data.has_effective_cells() {
+            return Err(JsValue::from_str(&format!(
+                "工作表 '{}' 没有可导出的数据",
+                sheet_name
+            )));
+        }
     }
 
     let total_sheets = sheets_data.len();
@@ -312,8 +338,8 @@ pub fn generate_xlsx_multi_bytes(
         .save_to_buffer()
         .map_err(|e| JsValue::from_str(&format!("生成 Excel 文件失败: {}", e)))?;
 
-    if xlsx_bytes.is_empty() {
-        return Err(JsValue::from_str("没有可导出的数据"));
+    if let Some(callback) = progress_callback {
+        report_progress(callback, 100.0, strict_progress)?;
     }
 
     Ok(xlsx_bytes)
@@ -327,6 +353,8 @@ pub fn export_as_xlsx_multi(
     strict_progress: bool,
     freeze_pane: Option<(u32, u16)>,
 ) -> Result<(), JsValue> {
+    validate_download_filename_js(filename.as_deref(), "table_export.xlsx", "xlsx")?;
+
     let xlsx_bytes = generate_xlsx_multi_bytes(
         &sheets_data,
         progress_callback.as_ref(),

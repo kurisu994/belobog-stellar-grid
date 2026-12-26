@@ -1,177 +1,474 @@
-use crate::core::export_csv::create_and_download_csv_parts;
 /// 流式 CSV 数据导出模块
 ///
-/// 提供基于分块 Blob 拼接的流式 CSV 导出功能，
-/// 将 Rust 侧 CSV 编码缓冲峰值从「全部输出」降低为「一个分块大小」。
+/// 真正按 `chunkSize` 分块从 JS 数组（二维数组 / 对象数组 / 树形数据）增量读取属性、
+/// 编码 CSV 分片并主动 `yield_to_browser().await`，彻底消除首帧一次性全量同步反射阻塞，
+/// 将 Rust 侧内存峰值控制在单个分块大小以内。
 ///
-/// **注意**：
-/// - 源数据在导出前会完整解析到 Rust 侧内存；
-/// - JS 侧 `blob_parts` 会持有全部分片直至组成最终 Blob，
-///   因此总峰值约为「源数据 + 完整 CSV 输出」，并非仅单块大小。
-///
-/// **注意**：XLSX 格式受 `rust_xlsxwriter` 库限制无法真正流式化，
+/// **注意**：XLSX 格式受 `rust_xlsxwriter` 库限制无法流式化，
 /// 当 `format=Xlsx` 时会自动回退到 `export_data` 的同步逻辑。
-use crate::core::{
-    ExportDataOptions, ExportFormat, build_table_data_from_array, build_table_data_from_tree,
-    export_data_impl, parse_export_data_options, parse_js_array_data,
+use crate::core::data_export::{
+    MAX_DATA_CELLS, MAX_DEPTH, MAX_PREALLOC_CAPACITY, build_header_rows, calc_depth,
+    collect_leaf_keys, get_object_property, js_value_to_string, parse_cell_value, parse_columns,
 };
-use crate::utils::{report_progress, yield_to_browser};
+use crate::core::export_csv::create_and_download_csv_parts;
+use crate::core::{ExportDataOptions, ExportFormat, export_data_impl, parse_export_data_options};
+use crate::utils::{escape_csv_injection, report_progress, yield_to_browser};
+use crate::validation::validate_download_filename_js;
 use csv::Writer;
 use std::io::Cursor;
+use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
 /// 默认分块大小（每块行数）
 const DEFAULT_CHUNK_SIZE: usize = 5000;
 
-/// 流式导出 JavaScript 数据为 CSV 文件（异步，降低内存峰值）
-///
-/// 与 `export_data` 功能相同，但采用分块写入策略：
-/// 将 CSV 输出按 `chunkSize` 行分块写入，每块转为 `Uint8Array` 后立即释放 Rust 侧内存，
-/// 最后用所有分块拼接成单个 `Blob` 触发下载。
-///
-/// **内存优化**：CSV 编码缓冲峰值仅为一个分块大小（源数据仍完整驻留内存中）。
-///
-/// **XLSX 限制**：当 `format=Xlsx` 时，由于 XLSX 库不支持流式写入，
-/// 会自动回退到 `export_data` 的同步逻辑。
-///
-/// # 参数
-/// * `data` - JS 数组（二维数组或对象数组）
-/// * `options` - 配置对象（同 `export_data`，额外支持 `chunkSize` 字段）
-///   - `chunkSize`: 每个分块包含的行数（默认 5000）
-///   - 其他字段同 `export_data` 的 options
-///
-/// # 返回值
-/// * `Promise<void>` - 异步导出完成
-///
-/// # 示例
-/// ```javascript
-/// import init, { export_data_streaming, ExportFormat } from './pkg/belobog_stellar_grid.js';
-/// await init();
-///
-/// // 流式 CSV 导出（适合超大数据量）
-/// const largeData = generateLargeData(100000); // 10 万行
-/// await export_data_streaming(largeData, {
-///   columns: [{ title: '姓名', key: 'name' }, { title: '年龄', key: 'age' }],
-///   filename: '大数据.csv',
-///   chunkSize: 10000, // 每块 1 万行
-///   progressCallback: (progress) => {
-///     console.log(`进度: ${Math.round(progress)}%`);
-///   },
-/// });
-///
-/// // XLSX 格式会自动回退到同步导出
-/// await export_data_streaming(largeData, {
-///   columns: [{ title: '姓名', key: 'name' }],
-///   filename: '报表.xlsx',
-///   format: ExportFormat.Xlsx,
-/// });
-/// ```
+/// 将一个 CSV 分块的多行文本安全转义并编码为字节
+pub(crate) fn encode_csv_chunk_rows(rows: &[Vec<String>]) -> Result<Vec<u8>, String> {
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut wtr = Writer::from_writer(Cursor::new(Vec::new()));
+    for row in rows {
+        let safe_row: Vec<_> = row.iter().map(|cell| escape_csv_injection(cell)).collect();
+        wtr.write_record(safe_row.iter().map(|s| s.as_ref()))
+            .map_err(|e| format!("写入 CSV 数据失败: {}", e))?;
+    }
+    wtr.flush()
+        .map_err(|e| format!("完成 CSV 分块写入失败: {}", e))?;
+    let cursor = wtr
+        .into_inner()
+        .map_err(|e| format!("获取 CSV 分块数据失败: {}", e))?;
+    Ok(cursor.into_inner())
+}
+
+/// 将编码后的非空字节分块推入 JS `blob_parts` 数组，随后立即释放 Rust 缓冲
+fn push_chunk_bytes(blob_parts: &js_sys::Array, raw: Vec<u8>) {
+    if !raw.is_empty() {
+        let uint8_array = js_sys::Uint8Array::from(raw.as_slice());
+        blob_parts.push(&uint8_array);
+    }
+}
+
+/// 流式导出 JavaScript 数据为 CSV 文件（异步真分块读取与编码）
 #[wasm_bindgen]
 pub async fn export_data_streaming(
     data: JsValue,
     options: Option<JsValue>,
 ) -> Result<JsValue, JsValue> {
-    // 解析分块大小（从 options 中提取 chunkSize，默认 5000）
     let chunk_size = extract_chunk_size(&options)?;
-
-    // 解析其他配置项（复用 export_data 的解析逻辑）
     let opts = parse_export_data_options(options)?;
 
-    // XLSX 不支持流式写入，回退到同步逻辑
+    // XLSX 不支持流式写入，回退到同步逻辑（其内部前置校验文件名）
     if opts.format == ExportFormat::Xlsx {
         export_data_impl(data, opts)?;
         return Ok(JsValue::UNDEFINED);
     }
 
-    // CSV 流式导出
-    let sp = opts.strict_progress;
-    let with_bom = opts.with_bom;
+    // CSV 流式入口在读取任何 JS 数据前先校验文件名，快速失败
+    validate_download_filename_js(opts.filename.as_deref(), "streaming_export.csv", "csv")?;
 
-    // 构建表格数据（解析 JS 对象 → Rust 二维数组）
-    let rows = build_rows_from_data(data, &opts)?;
-
-    // 与同步 CSV 一致，不能因每块重建 Writer 而放过不等宽记录。
-    if let Some(first) = rows.first() {
-        if rows.iter().any(|row| row.len() != first.len()) {
-            return Err(JsValue::from_str("CSV 数据各行的列数必须一致"));
-        }
-    }
-    let total_rows = rows.len();
-    if total_rows == 0 {
-        return Err(JsValue::from_str("没有可导出的数据"));
-    }
-
-    // 报告初始进度
-    if let Some(ref callback) = opts.progress_callback {
-        report_progress(callback, 0.0, sp)?;
-    }
-
-    // 分块写入 CSV，收集 Uint8Array 片段
     let blob_parts = js_sys::Array::new();
-
-    // 第一个分块包含 BOM（如果需要）
-    if with_bom {
+    if opts.with_bom {
         let bom = js_sys::Uint8Array::from(&[0xEF_u8, 0xBB, 0xBF][..]);
         blob_parts.push(&bom);
     }
 
-    let mut processed_rows = 0;
+    if let Some(ref cols) = opts.columns {
+        if let Some(ref ck) = opts.children_key {
+            stream_tree_to_csv_parts(cols, &data, ck, &opts, chunk_size, &blob_parts).await?;
+        } else {
+            stream_objects_to_csv_parts(cols, &data, &opts, chunk_size, &blob_parts).await?;
+        }
+    } else {
+        stream_array_2d_to_csv_parts(&data, &opts, chunk_size, &blob_parts).await?;
+    }
 
-    while processed_rows < total_rows {
-        let chunk_end = std::cmp::min(processed_rows + chunk_size, total_rows);
+    create_and_download_csv_parts(&blob_parts, opts.filename, "streaming_export.csv")?;
+    Ok(JsValue::UNDEFINED)
+}
 
-        // 创建当前分块的 CSV Writer
-        let mut wtr = Writer::from_writer(Cursor::new(Vec::new()));
+/// 模式一：二维 JS 数组按 `chunk_size` 增量流式读取并编码 CSV 分片
+async fn stream_array_2d_to_csv_parts(
+    data: &JsValue,
+    opts: &ExportDataOptions,
+    chunk_size: usize,
+    blob_parts: &js_sys::Array,
+) -> Result<(), JsValue> {
+    if !js_sys::Array::is_array(data) {
+        return Err(JsValue::from_str("data 必须是数组"));
+    }
 
-        // 写入当前分块的行数据
-        for row_data in &rows[processed_rows..chunk_end] {
-            // 转义 CSV 注入字符
-            let safe_row: Vec<_> = row_data
-                .iter()
-                .map(|cell| crate::utils::escape_csv_injection(cell))
-                .collect();
-            wtr.write_record(safe_row.iter().map(|s| s.as_ref()))
-                .map_err(|e| JsValue::from_str(&format!("写入 CSV 数据失败: {}", e)))?;
+    let outer = data.unchecked_ref::<js_sys::Array>();
+    let total_rows = outer.length() as usize;
+    if total_rows == 0 {
+        return Err(JsValue::from_str("数据数组不能为空"));
+    }
+    if total_rows > MAX_DATA_CELLS {
+        return Err(JsValue::from_str(&format!(
+            "数据过大（{} 行），超过最大单元格数限制 ({})",
+            total_rows, MAX_DATA_CELLS
+        )));
+    }
+
+    let first_row = outer.get(0);
+    if !first_row.is_undefined()
+        && !first_row.is_null()
+        && !js_sys::Array::is_array(&first_row)
+        && first_row.is_object()
+    {
+        return Err(JsValue::from_str(
+            "检测到 data 为对象数组但未提供 columns。如需导出对象数组，请传入 columns 配置；如需导出二维数组，请确保 data 格式为 [[值1, 值2]]",
+        ));
+    }
+
+    let sp = opts.strict_progress;
+    if let Some(ref callback) = opts.progress_callback {
+        report_progress(callback, 0.0, sp)?;
+    }
+
+    let mut expected_cols: Option<usize> = None;
+    let mut total_cells = 0_usize;
+    let mut processed = 0_usize;
+
+    while processed < total_rows {
+        let chunk_end = processed.saturating_add(chunk_size).min(total_rows);
+        let mut chunk_rows = Vec::with_capacity((chunk_end - processed).min(MAX_PREALLOC_CAPACITY));
+
+        for i in processed..chunk_end {
+            let row_val = outer.get(i as u32);
+            if !js_sys::Array::is_array(&row_val) {
+                return Err(JsValue::from_str(&format!(
+                    "第 {} 行数据格式错误：期望是数组，实际不是。未提供 columns 时 data 必须是二维数组",
+                    i + 1
+                )));
+            }
+
+            let inner = row_val.unchecked_ref::<js_sys::Array>();
+            let col_count = inner.length() as usize;
+
+            total_cells = total_cells
+                .checked_add(col_count.max(1))
+                .filter(|&total| total <= MAX_DATA_CELLS)
+                .ok_or_else(|| {
+                    JsValue::from_str(&format!(
+                        "数据过大，累计单元格数超过最大限制 ({})",
+                        MAX_DATA_CELLS
+                    ))
+                })?;
+
+            if let Some(expected) = expected_cols {
+                if col_count != expected {
+                    return Err(JsValue::from_str("CSV 数据各行的列数必须一致"));
+                }
+            } else {
+                if col_count == 0 {
+                    return Err(JsValue::from_str("没有可导出的数据"));
+                }
+                expected_cols = Some(col_count);
+            }
+
+            let mut row = Vec::with_capacity(col_count.min(MAX_PREALLOC_CAPACITY));
+            for j in 0..col_count {
+                row.push(js_value_to_string(&inner.get(j as u32)));
+            }
+            chunk_rows.push(row);
         }
 
-        // 完成当前分块的写入
-        wtr.flush()
-            .map_err(|e| JsValue::from_str(&format!("完成 CSV 分块写入失败: {}", e)))?;
+        let raw = encode_csv_chunk_rows(&chunk_rows).map_err(|e| JsValue::from_str(&e))?;
+        push_chunk_bytes(blob_parts, raw);
 
-        let csv_data = wtr
-            .into_inner()
-            .map_err(|e| JsValue::from_str(&format!("获取 CSV 分块数据失败: {}", e)))?;
+        processed = chunk_end;
 
-        let raw = csv_data.into_inner();
-
-        // 将当前分块字节转为 Uint8Array 并加入 Blob 片段列表
-        // 此后 raw (Vec<u8>) 被 drop，释放 Rust 侧内存
-        if !raw.is_empty() {
-            let uint8_array = js_sys::Uint8Array::from(raw.as_slice());
-            blob_parts.push(&uint8_array);
-        }
-
-        processed_rows = chunk_end;
-
-        // 报告进度
         if let Some(ref callback) = opts.progress_callback {
-            let progress = (processed_rows as f64 / total_rows as f64) * 100.0;
+            let progress = (processed as f64 / total_rows as f64) * 100.0;
             report_progress(callback, progress, sp)?;
         }
 
-        // 分块之间让出控制权给浏览器事件循环
-        if processed_rows < total_rows {
+        if processed < total_rows {
+            yield_to_browser().await?;
+            if outer.length() as usize != total_rows {
+                return Err(JsValue::from_str("导出过程中源数据数组长度发生变化"));
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// 模式二：对象数组 + `columns` 按 `chunk_size` 增量读取属性并编码 CSV 分片
+async fn stream_objects_to_csv_parts(
+    columns: &JsValue,
+    data: &JsValue,
+    opts: &ExportDataOptions,
+    chunk_size: usize,
+    blob_parts: &js_sys::Array,
+) -> Result<(), JsValue> {
+    let column_nodes = parse_columns(columns)?;
+    let max_depth = calc_depth(&column_nodes);
+    let (header_rows, _, _) = build_header_rows(&column_nodes, max_depth)?;
+    let leaf_keys = collect_leaf_keys(&column_nodes);
+
+    if !js_sys::Array::is_array(data) {
+        return Err(JsValue::from_str("data 必须是数组"));
+    }
+
+    let array = data.unchecked_ref::<js_sys::Array>();
+    let data_len = array.length() as usize;
+    let col_count = leaf_keys.len();
+
+    match data_len.checked_mul(col_count.max(1)) {
+        Some(total) if total <= MAX_DATA_CELLS => {}
+        _ => {
+            return Err(JsValue::from_str(&format!(
+                "数据过大（{} 行 x {} 列），超过最大单元格数限制 ({})",
+                data_len, col_count, MAX_DATA_CELLS
+            )));
+        }
+    }
+
+    let header_len = header_rows.len();
+    let total_rows = header_len.saturating_add(data_len);
+    if total_rows == 0 || col_count == 0 {
+        return Err(JsValue::from_str("没有可导出的数据"));
+    }
+
+    let sp = opts.strict_progress;
+    if let Some(ref callback) = opts.progress_callback {
+        report_progress(callback, 0.0, sp)?;
+    }
+
+    // 先写出表头行分片
+    if !header_rows.is_empty() {
+        let header_bytes =
+            encode_csv_chunk_rows(&header_rows).map_err(|e| JsValue::from_str(&e))?;
+        push_chunk_bytes(blob_parts, header_bytes);
+    }
+
+    if data_len == 0 {
+        if let Some(ref callback) = opts.progress_callback {
+            report_progress(callback, 100.0, sp)?;
+        }
+        return Ok(());
+    }
+
+    let mut processed = 0_usize;
+    while processed < data_len {
+        let chunk_end = processed.saturating_add(chunk_size).min(data_len);
+        let mut chunk_rows = Vec::with_capacity((chunk_end - processed).min(MAX_PREALLOC_CAPACITY));
+
+        for i in processed..chunk_end {
+            let item = array.get(i as u32);
+            let mut row = Vec::with_capacity(col_count.min(MAX_PREALLOC_CAPACITY));
+            for key in &leaf_keys {
+                let val = get_object_property(&item, key)?;
+                let cell = parse_cell_value(&val)?;
+                if cell.col_span == 0 || cell.row_span == 0 {
+                    row.push(String::new());
+                } else {
+                    row.push(cell.value);
+                }
+            }
+            chunk_rows.push(row);
+        }
+
+        let raw = encode_csv_chunk_rows(&chunk_rows).map_err(|e| JsValue::from_str(&e))?;
+        push_chunk_bytes(blob_parts, raw);
+
+        processed = chunk_end;
+
+        if let Some(ref callback) = opts.progress_callback {
+            let done = header_len.saturating_add(processed);
+            let progress = (done as f64 / total_rows as f64) * 100.0;
+            report_progress(callback, progress, sp)?;
+        }
+
+        if processed < data_len {
+            yield_to_browser().await?;
+            if array.length() as usize != data_len {
+                return Err(JsValue::from_str("导出过程中源数据数组长度发生变化"));
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// 树形增量 DFS 遍历栈帧
+struct TreeFrame {
+    array: js_sys::Array,
+    index: u32,
+    length: u32,
+    depth: usize,
+}
+
+/// 模式三：树形数据使用显式 DFS 栈按 `chunk_size` 增量读取并编码 CSV 分片
+async fn stream_tree_to_csv_parts(
+    columns: &JsValue,
+    data: &JsValue,
+    children_key: &str,
+    opts: &ExportDataOptions,
+    chunk_size: usize,
+    blob_parts: &js_sys::Array,
+) -> Result<(), JsValue> {
+    let column_nodes = parse_columns(columns)?;
+    let max_depth = calc_depth(&column_nodes);
+    let (header_rows, _, _) = build_header_rows(&column_nodes, max_depth)?;
+    let leaf_keys = collect_leaf_keys(&column_nodes);
+    let col_count = leaf_keys.len();
+
+    if !js_sys::Array::is_array(data) {
+        return Err(JsValue::from_str("树形数据必须是数组"));
+    }
+
+    let root_arr = data.unchecked_ref::<js_sys::Array>().clone();
+    let root_len = root_arr.length();
+    if header_rows.is_empty() && root_len == 0 {
+        return Err(JsValue::from_str("没有可导出的数据"));
+    }
+    if (root_len as usize) > MAX_DATA_CELLS {
+        return Err(JsValue::from_str(&format!(
+            "树形数据过大（已超过最大单元格数限制 {}）",
+            MAX_DATA_CELLS
+        )));
+    }
+
+    let sp = opts.strict_progress;
+    if let Some(ref callback) = opts.progress_callback {
+        report_progress(callback, 0.0, sp)?;
+    }
+
+    if !header_rows.is_empty() {
+        let header_bytes =
+            encode_csv_chunk_rows(&header_rows).map_err(|e| JsValue::from_str(&e))?;
+        push_chunk_bytes(blob_parts, header_bytes);
+    }
+
+    if root_len == 0 {
+        if let Some(ref callback) = opts.progress_callback {
+            report_progress(callback, 100.0, sp)?;
+        }
+        return Ok(());
+    }
+
+    let mut stack = vec![TreeFrame {
+        array: root_arr,
+        index: 0,
+        length: root_len,
+        depth: 0,
+    }];
+    let indent_key = opts.indent_column.as_deref();
+    let mut emitted_data_rows = 0_usize;
+    let key_cost = col_count.max(1);
+
+    while !stack.is_empty() {
+        let mut chunk_rows = Vec::with_capacity(chunk_size.min(MAX_PREALLOC_CAPACITY));
+
+        while chunk_rows.len() < chunk_size {
+            let Some(top) = stack.last_mut() else {
+                break;
+            };
+            if top.index >= top.length {
+                stack.pop();
+                continue;
+            }
+
+            let item = top.array.get(top.index);
+            let depth = top.depth;
+            top.index = top.index.saturating_add(1);
+
+            let mut row = Vec::with_capacity(col_count.min(MAX_PREALLOC_CAPACITY));
+            for key in &leaf_keys {
+                let val = get_object_property(&item, key)?;
+                let mut cell = parse_cell_value(&val)?;
+                if cell.col_span == 0 || cell.row_span == 0 {
+                    row.push(String::new());
+                } else {
+                    if let Some(ik) = indent_key {
+                        if key == ik && depth > 0 {
+                            cell.value = format!("{}{}", "    ".repeat(depth), cell.value);
+                        }
+                    }
+                    row.push(cell.value);
+                }
+            }
+            chunk_rows.push(row);
+
+            emitted_data_rows = emitted_data_rows.saturating_add(1);
+            match emitted_data_rows.checked_mul(key_cost) {
+                Some(total) if total <= MAX_DATA_CELLS => {}
+                _ => {
+                    return Err(JsValue::from_str(&format!(
+                        "树形数据过大（已超过最大单元格数限制 {}），请减少数据量或改用分批导出",
+                        MAX_DATA_CELLS
+                    )));
+                }
+            }
+
+            let children_raw = get_object_property(&item, children_key)?;
+            if !children_raw.is_undefined() && !children_raw.is_null() {
+                if !js_sys::Array::is_array(&children_raw) {
+                    return Err(JsValue::from_str(&format!(
+                        "节点的 '{}' 属性必须是数组",
+                        children_key
+                    )));
+                }
+                let child_arr = children_raw.unchecked_ref::<js_sys::Array>().clone();
+                let child_len = child_arr.length();
+                if child_len > 0 {
+                    let next_depth = depth + 1;
+                    if next_depth >= MAX_DEPTH {
+                        return Err(JsValue::from_str(&format!(
+                            "树形数据嵌套层级超过最大限制（{}层），请检查是否存在循环引用",
+                            MAX_DEPTH
+                        )));
+                    }
+                    if (child_len as usize) > MAX_DATA_CELLS {
+                        return Err(JsValue::from_str(&format!(
+                            "树形数据过大（已超过最大单元格数限制 {}）",
+                            MAX_DATA_CELLS
+                        )));
+                    }
+                    stack.push(TreeFrame {
+                        array: child_arr,
+                        index: 0,
+                        length: child_len,
+                        depth: next_depth,
+                    });
+                }
+            }
+        }
+
+        // 清理已耗尽的栈顶帧，以便准确判断是否已全部完成
+        while stack
+            .last()
+            .is_some_and(|frame| frame.index >= frame.length)
+        {
+            stack.pop();
+        }
+
+        let raw = encode_csv_chunk_rows(&chunk_rows).map_err(|e| JsValue::from_str(&e))?;
+        push_chunk_bytes(blob_parts, raw);
+
+        let finished = stack.is_empty();
+        if let Some(ref callback) = opts.progress_callback {
+            let progress = if finished {
+                100.0
+            } else {
+                let root_done = stack.first().map(|f| f.index as f64).unwrap_or(0.0);
+                ((root_done / root_len as f64) * 99.0).min(99.0)
+            };
+            report_progress(callback, progress, sp)?;
+        }
+
+        if !finished {
             yield_to_browser().await?;
         }
     }
 
-    // 用所有分块片段创建 CSV Blob 并触发下载
-    create_and_download_csv_parts(&blob_parts, opts.filename, "streaming_export.csv")?;
-
-    Ok(JsValue::UNDEFINED)
+    Ok(())
 }
 
-/// 从 options 对象中提取 chunkSize 参数
+/// 从 options 对象中提取 `chunkSize` 参数
 fn extract_chunk_size(options: &Option<JsValue>) -> Result<usize, JsValue> {
     match options
         .as_ref()
@@ -186,24 +483,34 @@ fn extract_chunk_size(options: &Option<JsValue>) -> Result<usize, JsValue> {
     }
 }
 
-/// 根据配置构建行数据（统一处理三种数据模式）
-fn build_rows_from_data(
-    data: JsValue,
-    opts: &ExportDataOptions,
-) -> Result<Vec<Vec<String>>, JsValue> {
-    if let Some(ref cols) = opts.columns {
-        if let Some(ref ck) = opts.children_key {
-            // 树形数据模式
-            let table_data =
-                build_table_data_from_tree(cols, &data, opts.indent_column.as_deref(), ck)?;
-            Ok(table_data.rows)
-        } else {
-            // 对象数组 + columns 配置
-            let table_data = build_table_data_from_array(cols, &data)?;
-            Ok(table_data.rows)
-        }
-    } else {
-        // 二维数组模式
-        parse_js_array_data(&data)
+#[cfg(test)]
+mod tests {
+    use super::encode_csv_chunk_rows;
+
+    #[test]
+    fn test_encode_csv_chunk_rows_escaping_and_unicode() {
+        let rows = vec![
+            vec![
+                "姓名🌸".to_string(),
+                "公式".to_string(),
+                "缩进公式".to_string(),
+            ],
+            vec![
+                "风堇".to_string(),
+                "=SUM(A1:A2)".to_string(),
+                "    =CMD()".to_string(),
+            ],
+        ];
+        let bytes = encode_csv_chunk_rows(&rows).unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        assert_eq!(
+            text,
+            "姓名🌸,公式,缩进公式\n风堇,'=SUM(A1:A2),'    =CMD()\n"
+        );
+    }
+
+    #[test]
+    fn test_encode_csv_chunk_rows_empty() {
+        assert!(encode_csv_chunk_rows(&[]).unwrap().is_empty());
     }
 }

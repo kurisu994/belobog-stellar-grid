@@ -1,93 +1,152 @@
-//! UrlGuard RAII 资源管理测试
-//!
-//! 测试 UrlGuard 的创建和自动清理功能
+//! 资源生命周期（UrlGuard）与下载入口前置文件名快速失败测试
 
 use belobog_stellar_grid::UrlGuard;
 
 #[test]
-fn test_url_guard_creation() {
-    // 测试创建 UrlGuard
-    let test_url = "blob:http://example.com/test-uuid-123";
-    let guard = UrlGuard::new(test_url);
-
-    // UrlGuard 应该成功创建（内部存储 URL）
-    // 由于 UrlGuard 字段是私有的，我们无法直接访问，
-    // 但能成功创建已经证明了功能正常
-    drop(guard); // 显式调用 Drop
-}
-
-#[test]
-fn test_url_guard_with_different_urls() {
-    // 测试不同格式的 URL
-    let urls = vec![
-        "blob:http://localhost:8080/uuid-1",
-        "blob:https://example.com/uuid-2",
-        "blob:http://192.168.1.1/uuid-3",
-    ];
-
-    for url in urls {
-        let guard = UrlGuard::new(url);
-        // 每个 guard 都应该成功创建
-        drop(guard);
-    }
-}
-
-#[test]
-fn test_url_guard_empty_string() {
-    // 测试空字符串（边界情况）
-    let guard = UrlGuard::new("");
-    // 即使 URL 为空，UrlGuard 也应该能创建
-    // Drop 时会尝试释放，但由于是空 URL，应该优雅处理
-    drop(guard);
-}
-
-#[test]
-fn test_url_guard_unicode_url() {
-    // 测试包含 Unicode 字符的 URL（虽然不太常见）
-    let url = "blob:http://example.com/测试-uuid-中文";
-    let guard = UrlGuard::new(url);
-    drop(guard);
-}
-
-#[test]
-fn test_url_guard_scope_cleanup() {
-    // 测试作用域自动清理
+fn test_resource_url_guard_scope_and_drop_lifecycle() {
     {
-        let _guard1 = UrlGuard::new("blob:http://example.com/scope-1");
+        let _outer = UrlGuard::new("blob:http://localhost:8080/outer-uuid");
         {
-            let _guard2 = UrlGuard::new("blob:http://example.com/scope-2");
-            // guard2 在这里被 drop
+            let _inner = UrlGuard::new("blob:https://example.com/中文-uuid-🌸");
         }
-        // guard1 在这里被 drop
     }
-    // 所有 guard 都应该被正确清理
-}
-
-#[test]
-fn test_url_guard_multiple_guards() {
-    // 测试同时存在多个 UrlGuard
-    let guard1 = UrlGuard::new("blob:http://example.com/multi-1");
-    let guard2 = UrlGuard::new("blob:http://example.com/multi-2");
-    let guard3 = UrlGuard::new("blob:http://example.com/multi-3");
-
-    // 所有 guard 应该独立工作
-    drop(guard2); // 先释放 guard2
-    drop(guard1); // 再释放 guard1
-    drop(guard3); // 最后释放 guard3
-}
-
-#[test]
-fn test_url_guard_long_url() {
-    // 测试长 URL（边界情况）
+    // 边界值：空 URL 与长 URL 均可安全析构
+    drop(UrlGuard::new(""));
     let long_url = format!("blob:http://example.com/{}", "x".repeat(1000));
-    let guard = UrlGuard::new(&long_url);
-    drop(guard);
+    drop(UrlGuard::new(&long_url));
 }
 
-#[test]
-fn test_url_guard_special_characters() {
-    // 测试包含特殊字符的 URL
-    let url = "blob:http://example.com/test?query=value&foo=bar#fragment";
-    let guard = UrlGuard::new(url);
-    drop(guard);
+#[cfg(target_arch = "wasm32")]
+mod wasm_resource_tests {
+    use belobog_stellar_grid::{
+        ExportFormat, export_data, export_data_streaming, export_table, export_table_to_csv_batch,
+        export_table_to_xlsx_batch, export_tables_xlsx,
+    };
+    use wasm_bindgen::JsValue;
+    use wasm_bindgen_test::wasm_bindgen_test;
+
+    /// 在无 DOM 的 Node 环境中，若文件名校验未能前置快速失败，会先报 "无法获取 window 对象"；
+    /// 因此断言错误包含 "文件名验证失败" 即可实证所有下载入口都在重计算与建 URL 前完成了预检。
+    #[wasm_bindgen_test]
+    async fn test_resource_all_download_entries_fail_fast_on_invalid_filename() {
+        let bad_names = [
+            "",
+            "../escape.csv",
+            "report\u{202E}vsc.exe",
+            "CON .csv",
+            // 252 字节原名合法，但补完 .csv / .xlsx 后超过 255 字节
+            &"a".repeat(252),
+        ];
+
+        for bad in bad_names {
+            let err = export_table(
+                "nonexistent-table",
+                Some(bad.to_string()),
+                Some(ExportFormat::Csv),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap_err()
+            .as_string()
+            .unwrap();
+            assert!(
+                err.contains("文件名验证失败"),
+                "export_table(Csv) 应前置拒绝 {bad:?}，实际: {err}"
+            );
+
+            let err_xlsx = export_table(
+                "nonexistent-table",
+                Some(bad.to_string()),
+                Some(ExportFormat::Xlsx),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap_err()
+            .as_string()
+            .unwrap();
+            assert!(
+                err_xlsx.contains("文件名验证失败"),
+                "export_table(Xlsx) 应前置拒绝 {bad:?}，实际: {err_xlsx}"
+            );
+
+            let sheets = js_sys::JSON::parse(r#"[{"tableId":"nonexistent-table"}]"#).unwrap();
+            let err_multi =
+                export_tables_xlsx(sheets, Some(bad.to_string()), None, None, None, None)
+                    .unwrap_err()
+                    .as_string()
+                    .unwrap();
+            assert!(
+                err_multi.contains("文件名验证失败"),
+                "export_tables_xlsx 应前置拒绝 {bad:?}，实际: {err_multi}"
+            );
+
+            let opts = js_sys::Object::new();
+            js_sys::Reflect::set(&opts, &"filename".into(), &JsValue::from_str(bad)).unwrap();
+            let err_data = export_data(JsValue::NULL, Some(opts.clone().into()))
+                .unwrap_err()
+                .as_string()
+                .unwrap();
+            assert!(
+                err_data.contains("文件名验证失败"),
+                "export_data 应在解析 data 前拒绝 {bad:?}，实际: {err_data}"
+            );
+
+            let err_stream = export_data_streaming(JsValue::NULL, Some(opts.into()))
+                .await
+                .unwrap_err()
+                .as_string()
+                .unwrap();
+            assert!(
+                err_stream.contains("文件名验证失败"),
+                "export_data_streaming 应在读取 data 前拒绝 {bad:?}，实际: {err_stream}"
+            );
+
+            let err_batch_csv = export_table_to_csv_batch(
+                "nonexistent-table".into(),
+                None,
+                Some(bad.to_string()),
+                Some(10),
+                None,
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap_err()
+            .as_string()
+            .unwrap();
+            assert!(
+                err_batch_csv.contains("文件名验证失败"),
+                "export_table_to_csv_batch 应前置拒绝 {bad:?}，实际: {err_batch_csv}"
+            );
+
+            let err_batch_xlsx = export_table_to_xlsx_batch(
+                "nonexistent-table".into(),
+                None,
+                Some(bad.to_string()),
+                Some(10),
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap_err()
+            .as_string()
+            .unwrap();
+            assert!(
+                err_batch_xlsx.contains("文件名验证失败"),
+                "export_table_to_xlsx_batch 应前置拒绝 {bad:?}，实际: {err_batch_xlsx}"
+            );
+        }
+    }
 }

@@ -1,50 +1,24 @@
-use crate::core::export_xlsx::write_sheet_with_progress;
-use crate::core::style::{StyleSheet, parse_cell_style};
 /// XLSX 分批异步导出功能模块
 ///
-/// 提供大数据量表格的分批处理功能，避免阻塞主线程
-/// 采用两阶段策略：分批读取 DOM 数据 + 同步生成 XLSX
+/// 提供大数据量表格的单表/多表分批 XLSX 导出功能：
+/// 1. 分批异步读取 DOM 数据（支持隐藏行跨行状态顺延、隐藏列扣减与动态 DOM 变更检测）
+/// 2. 同步生成 XLSX 文件并触发下载
+use crate::core::export_xlsx::write_sheet_with_progress;
 use crate::core::{
-    MergeRange, RowSpanTracker, TableData, TableRowSources, create_and_download_xlsx,
-    process_row_cells,
+    HiddenColumnMask, HiddenColumnScanState, MergeOccupancy, RowSpanTracker, TableData,
+    TableRowSources, build_global_style_sheet, compute_merge_ranges, create_and_download_xlsx,
+    process_row_cells_with_context,
 };
-use crate::utils::{is_element_hidden, report_progress, yield_to_browser};
+use crate::utils::{report_progress, yield_to_browser};
+use crate::validation::validate_download_filename_js;
 use rust_xlsxwriter::Workbook;
+use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
+/// 基于 JS `array.length()` 预分配 `Vec` 的安全上限
+const MAX_PREALLOC_CAPACITY: usize = 4096;
+
 /// 分批异步导出 HTML 表格到 XLSX 文件
-///
-/// 采用两阶段策略避免阻塞主线程：
-/// 1. 分批读取 DOM 数据（异步，可 yield 让出控制权）
-/// 2. 同步生成 XLSX 文件（内存操作，快速）
-///
-/// # 参数
-/// * `table_id` - 要导出的 HTML 表格元素的 ID
-/// * `tbody_id` - 可选的数据表格体 ID（用于分离表头和数据）。**注意**：此 ID 应指向**不在** `table_id` 所指表格内部的独立 `<tbody>` 元素。如果传入的 `tbody` 在 `table` 内部，会导致该部分数据被重复导出（一次作为 table 的一部分，一次作为独立 tbody）。
-/// * `filename` - 可选的导出文件名（默认为 "table_export.xlsx"）
-/// * `batch_size` - 每批处理的行数（默认 1000）
-/// * `exclude_hidden` - 可选，是否排除隐藏的行和列（默认为 false）
-/// * `progress_callback` - 进度回调函数，接收进度百分比 (0-100)
-/// * `strict_progress_callback` - 回调失败时是否中断导出（默认 false，仅记录警告）；不改变回调频率。
-///
-/// # 返回值
-/// * `Promise<void>` - 异步操作的 Promise
-///
-/// # 示例
-/// ```javascript
-/// import { export_table_to_xlsx_batch } from './pkg/belobog_stellar_grid.js';
-///
-/// await export_table_to_xlsx_batch(
-///     'my-table',
-///     'my-tbody',  // 可选的 tbody ID
-///     'data.xlsx',
-///     1000,  // 每批 1000 行
-///     false, // 不排除隐藏行
-///     (progress) => {
-///         console.log(`进度: ${progress}%`);
-///     }
-/// );
-/// ```
 #[wasm_bindgen]
 #[allow(clippy::too_many_arguments)]
 pub async fn export_table_to_xlsx_batch(
@@ -58,7 +32,6 @@ pub async fn export_table_to_xlsx_batch(
     header_style: Option<JsValue>,
     cell_style: Option<JsValue>,
 ) -> Result<JsValue, JsValue> {
-    // 输入验证
     if table_id.is_empty() {
         return Err(JsValue::from_str("表格 ID 不能为空"));
     }
@@ -70,10 +43,11 @@ pub async fn export_table_to_xlsx_batch(
         return Err(JsValue::from_str("批次大小必须大于 0"));
     }
 
-    // 解析样式配置
+    // 前置快速校验文件名，避免非法文件名进入重计算
+    validate_download_filename_js(filename.as_deref(), "table_export.xlsx", "xlsx")?;
+
     let style_sheet = build_global_style_sheet(header_style.as_ref(), cell_style.as_ref())?;
 
-    // 报告初始进度
     if let Some(ref callback) = progress_callback {
         report_progress(callback, 0.0, strict)?;
     }
@@ -90,7 +64,6 @@ pub async fn export_table_to_xlsx_batch(
     )
     .await?;
 
-    // 注入样式表
     table_data.style_sheet = style_sheet;
 
     // 阶段二：同步生成 XLSX 文件（80% - 100% 进度）
@@ -99,15 +72,17 @@ pub async fn export_table_to_xlsx_batch(
     Ok(JsValue::UNDEFINED)
 }
 
-/// 同步生成 XLSX 文件并触发下载
-///
-/// 内存中的数据写入 XLSX 非常快，通常 < 500ms
+/// 同步生成单表 XLSX 文件并触发下载
 fn generate_and_download_xlsx(
     table_data: TableData,
     filename: Option<String>,
     progress_callback: &Option<js_sys::Function>,
     strict: bool,
 ) -> Result<(), JsValue> {
+    if !table_data.has_effective_cells() {
+        return Err(JsValue::from_str("没有可导出的数据"));
+    }
+
     let mut workbook = Workbook::new();
     let worksheet = workbook.add_worksheet();
 
@@ -126,10 +101,6 @@ fn generate_and_download_xlsx(
         .save_to_buffer()
         .map_err(|e| JsValue::from_str(&format!("生成 Excel 文件失败: {}", e)))?;
 
-    if xlsx_bytes.is_empty() {
-        return Err(JsValue::from_str("没有可导出的数据"));
-    }
-
     if let Some(callback) = progress_callback {
         report_progress(callback, 100.0, strict)?;
     }
@@ -141,7 +112,7 @@ fn generate_and_download_xlsx(
 struct BatchSheetConfig {
     /// 表格元素 ID
     table_id: String,
-    /// 可选的 tbody ID。**注意**：此 ID 应指向**不在** `table_id` 所指表格内部的独立 `<tbody>` 元素。如果传入的 `tbody` 在 `table` 内部，会导致该部分数据被重复导出（一次作为 table 的一部分，一次作为独立 tbody）。
+    /// 可选外部 tbody ID
     tbody_id: Option<String>,
     /// 工作表名称（可选，默认为 "Sheet{idx+1}"）
     sheet_name: Option<String>,
@@ -151,24 +122,22 @@ struct BatchSheetConfig {
 
 /// 从 JsValue 数组解析分批导出的工作表配置列表
 fn parse_batch_sheet_configs(sheets: &JsValue) -> Result<Vec<BatchSheetConfig>, JsValue> {
-    // 验证输入是否为数组
     if !js_sys::Array::is_array(sheets) {
         return Err(JsValue::from_str("工作表配置必须是数组"));
     }
 
-    let array = js_sys::Array::from(sheets);
+    let array = sheets.unchecked_ref::<js_sys::Array>();
     let length = array.length();
 
     if length == 0 {
         return Err(JsValue::from_str("工作表配置列表不能为空"));
     }
 
-    let mut configs = Vec::with_capacity(length as usize);
+    let mut configs = Vec::with_capacity((length as usize).min(MAX_PREALLOC_CAPACITY));
 
     for i in 0..length {
         let item = array.get(i);
 
-        // 提取 tableId（必填）
         let table_id = crate::utils::get_js_property(&item, "tableId")?
             .as_string()
             .unwrap_or_default();
@@ -180,13 +149,8 @@ fn parse_batch_sheet_configs(sheets: &JsValue) -> Result<Vec<BatchSheetConfig>, 
             )));
         }
 
-        // 提取 tbodyId（可选）
         let tbody_id = crate::utils::get_js_property(&item, "tbodyId")?.as_string();
-
-        // 提取 sheetName（可选）
         let sheet_name = crate::utils::get_js_property(&item, "sheetName")?.as_string();
-
-        // 提取 excludeHidden（可选，默认 false）
         let exclude_hidden = crate::utils::get_js_property(&item, "excludeHidden")?
             .as_bool()
             .unwrap_or(false);
@@ -203,33 +167,6 @@ fn parse_batch_sheet_configs(sheets: &JsValue) -> Result<Vec<BatchSheetConfig>, 
 }
 
 /// 多工作表分批异步导出 HTML 表格到 XLSX 文件
-///
-/// 将页面上多个 HTML 表格分批异步提取后导出到同一 Excel 文件的不同工作表中
-///
-/// # 参数
-/// * `sheets` - JS 数组，每个元素为 `{ tableId: string, tbodyId?: string, sheetName?: string, excludeHidden?: boolean }`。**注意**：如果有 `tbodyId`，此 ID 应指向**不在** `tableId` 所指表格内部的独立 `<tbody>` 元素。如果传入的 `tbody` 在 `table` 内部，会导致该使用部分数据被重复导出（一次作为 table 的一部分，一次作为独立 tbody）。
-/// * `filename` - 可选的导出文件名（默认为 "table_export.xlsx"）
-/// * `batch_size` - 每批处理的行数（默认 1000）
-/// * `progress_callback` - 进度回调函数，接收进度百分比 (0-100)
-/// * `strict_progress_callback` - 回调失败时是否中断导出（默认 false，仅记录警告）；不改变回调频率。
-///
-/// # 返回值
-/// * `Promise<void>` - 异步操作的 Promise
-///
-/// # 示例
-/// ```javascript
-/// import { export_tables_to_xlsx_batch } from './pkg/belobog_stellar_grid.js';
-///
-/// await export_tables_to_xlsx_batch(
-///   [
-///     { tableId: 'table1', sheetName: '订单列表', excludeHidden: true },
-///     { tableId: 'table2', tbodyId: 'tbody2', sheetName: '商品列表' },
-///   ],
-///   'report.xlsx',
-///   1000,
-///   (progress) => console.log(`进度: ${progress}%`)
-/// );
-/// ```
 #[wasm_bindgen]
 pub async fn export_tables_to_xlsx_batch(
     sheets: JsValue,
@@ -240,7 +177,6 @@ pub async fn export_tables_to_xlsx_batch(
     header_style: Option<JsValue>,
     cell_style: Option<JsValue>,
 ) -> Result<JsValue, JsValue> {
-    // 解析工作表配置
     let configs = parse_batch_sheet_configs(&sheets)?;
 
     let batch_size = batch_size.unwrap_or(1000) as usize;
@@ -249,25 +185,23 @@ pub async fn export_tables_to_xlsx_batch(
         return Err(JsValue::from_str("批次大小必须大于 0"));
     }
 
-    // 解析样式配置
-    let style_sheet = build_global_style_sheet(header_style.as_ref(), cell_style.as_ref())?;
+    // 在开始分批读取 DOM 之前先校验文件名，快速失败
+    validate_download_filename_js(filename.as_deref(), "table_export.xlsx", "xlsx")?;
 
+    let style_sheet = build_global_style_sheet(header_style.as_ref(), cell_style.as_ref())?;
     let total_sheets = configs.len();
 
-    // 报告初始进度
     if let Some(ref callback) = progress_callback {
         report_progress(callback, 0.0, strict)?;
     }
 
     // 阶段一：逐个表格分批提取数据（0% - 80% 进度）
-    let mut all_sheets_data: Vec<(String, TableData)> = Vec::with_capacity(total_sheets);
+    let mut all_sheets_data: Vec<(String, TableData)> =
+        Vec::with_capacity(total_sheets.min(MAX_PREALLOC_CAPACITY));
 
     for (sheet_idx, config) in configs.iter().enumerate() {
-        // 计算当前 sheet 在阶段一中的进度范围
         let sheet_progress_start = (sheet_idx as f64 / total_sheets as f64) * 80.0;
         let sheet_progress_range = 80.0 / total_sheets as f64;
-
-        // 使用带偏移的进度回调
         let sheet_callback = progress_callback
             .as_ref()
             .map(|cb| (cb.clone(), sheet_progress_start, sheet_progress_range));
@@ -287,9 +221,7 @@ pub async fn export_tables_to_xlsx_batch(
             .clone()
             .unwrap_or_else(|| format!("Sheet{}", sheet_idx + 1));
 
-        // 注入样式表
         table_data.style_sheet = style_sheet.clone();
-
         all_sheets_data.push((sheet_name, table_data));
     }
 
@@ -299,9 +231,37 @@ pub async fn export_tables_to_xlsx_batch(
     Ok(JsValue::UNDEFINED)
 }
 
-/// 分批异步提取表格数据（带进度偏移）
-///
-/// 与 extract_table_data_batch 类似，但支持进度映射到指定区间
+/// 分批异步预扫描隐藏列掩码与行隐藏快照
+async fn scan_hidden_mask_for_xlsx(
+    sources: &TableRowSources,
+    batch_size: usize,
+    vis_ctx: &mut crate::core::table_extractor::VisibilityContext,
+    exclude_hidden: bool,
+) -> Result<HiddenColumnMask, JsValue> {
+    if !exclude_hidden {
+        return Ok(HiddenColumnMask::empty());
+    }
+    let total_rows = sources.total_rows();
+    let mut scanner = HiddenColumnScanState::with_row_capacity(total_rows);
+    let mut current_row = 0;
+
+    while current_row < total_rows {
+        let batch_end = current_row.saturating_add(batch_size).min(total_rows);
+        for i in current_row..batch_end {
+            let row = sources.get_row(i)?;
+            scanner.scan_row(&row, i as u32, vis_ctx)?;
+        }
+        current_row = batch_end;
+        if current_row < total_rows {
+            yield_to_browser().await?;
+            sources.verify_unchanged()?;
+        }
+    }
+
+    Ok(scanner.finish())
+}
+
+/// 分批异步提取表格数据（带进度偏移、隐藏行跨行延续、重叠合并防护与动态 DOM 变更检测）
 async fn extract_table_data_batch_with_offset(
     table_id: &str,
     tbody_id: Option<&str>,
@@ -316,8 +276,13 @@ async fn extract_table_data_batch_with_offset(
         return Err(JsValue::from_str("表格为空，没有数据可导出"));
     }
 
+    let mut vis_ctx = sources.visibility_context(exclude_hidden)?;
+    let hidden_mask =
+        scan_hidden_mask_for_xlsx(&sources, batch_size, &mut vis_ctx, exclude_hidden).await?;
+
     let mut table_data = TableData::with_capacity(total_rows);
     let mut tracker = RowSpanTracker::new();
+    let mut occupancy = MergeOccupancy::new();
     let mut output_row_idx: u32 = 0;
 
     let mut current_row = 0;
@@ -326,48 +291,35 @@ async fn extract_table_data_batch_with_offset(
 
         for i in current_row..batch_end {
             let row = sources.get_row(i)?;
+            let proc_result = process_row_cells_with_context(
+                &row,
+                i as u32,
+                &mut tracker,
+                &mut vis_ctx,
+                &hidden_mask,
+                exclude_hidden,
+            )?;
 
-            if exclude_hidden && is_element_hidden(&row) {
+            if proc_result.row_hidden {
                 continue;
             }
 
-            let proc_result = process_row_cells(&row, i as u32, &mut tracker, exclude_hidden)?;
+            compute_merge_ranges(
+                &proc_result.cell_spans,
+                i as u32,
+                output_row_idx,
+                total_rows,
+                &hidden_mask,
+                &mut occupancy,
+                &mut table_data.merge_ranges,
+            )?;
 
-            for (col_idx, span) in &proc_result.cell_spans {
-                let visible_rows_covered = count_visible_rows_cross_source(
-                    span.rowspan,
-                    i,
-                    sources.table_row_count,
-                    exclude_hidden,
-                    &sources.table_rows,
-                    &sources.tbody_rows,
-                );
-
-                let last_row = output_row_idx + visible_rows_covered;
-                let last_col_usize = col_idx
-                    .saturating_add(span.colspan as usize)
-                    .saturating_sub(1);
-                if last_col_usize > 16383 {
-                    return Err(JsValue::from_str("列数超过 Excel 限制 (16384)"));
-                }
-                let last_col = last_col_usize as u16;
-
-                if last_row > output_row_idx || last_col as usize > *col_idx {
-                    table_data.merge_ranges.push(MergeRange::new(
-                        output_row_idx,
-                        *col_idx as u16,
-                        last_row,
-                        last_col,
-                    ));
-                }
-            }
-
-            // 隐藏表头不占输出行，不能把首个数据行误算成表头。
+            // 隐藏表头不占输出行，不能把首个数据行误算成表头
             if i < sources.header_row_count {
                 table_data.header_row_count += 1;
             }
             table_data.rows.push(proc_result.row_data);
-            output_row_idx += 1;
+            output_row_idx = output_row_idx.saturating_add(1);
         }
 
         current_row = batch_end;
@@ -380,53 +332,18 @@ async fn extract_table_data_batch_with_offset(
 
         if current_row < total_rows {
             yield_to_browser().await?;
+            sources.verify_unchanged()?;
         }
     }
 
-    if table_data.rows.is_empty() {
-        return Err(JsValue::from_str("没有可导出的可见数据"));
+    if !table_data.has_effective_cells() {
+        return Err(JsValue::from_str(if exclude_hidden {
+            "没有可导出的可见数据"
+        } else {
+            "表格为空，没有数据可导出"
+        }));
     }
     Ok(table_data)
-}
-
-/// 计算规范化后的 rowspan 覆盖的可见行数；跨度已被限制在当前行组。
-fn count_visible_rows_cross_source(
-    rowspan: u32,
-    current_row: usize,
-    table_row_count: usize,
-    exclude_hidden: bool,
-    table_rows: &web_sys::HtmlCollection,
-    tbody_rows: &Option<web_sys::HtmlCollection>,
-) -> u32 {
-    if rowspan <= 1 {
-        return 0;
-    }
-
-    let mut visible_rows_covered = 0;
-    let total_rows = table_row_count
-        + tbody_rows
-            .as_ref()
-            .map(|rows| rows.length() as usize)
-            .unwrap_or(0);
-    let end = current_row.saturating_add(rowspan as usize).min(total_rows);
-    for next_row_idx in current_row.saturating_add(1)..end {
-        let next_row = if next_row_idx < table_row_count {
-            table_rows.get_with_index(next_row_idx as u32)
-        } else if let Some(rows) = tbody_rows {
-            rows.get_with_index((next_row_idx - table_row_count) as u32)
-        } else {
-            None
-        };
-
-        if let Some(next_row) = next_row {
-            if let Ok(next_row_el) = next_row.dyn_into::<web_sys::HtmlTableRowElement>() {
-                if !exclude_hidden || !is_element_hidden(&next_row_el) {
-                    visible_rows_covered += 1;
-                }
-            }
-        }
-    }
-    visible_rows_covered
 }
 
 /// 同步生成多工作表 XLSX 文件并触发下载
@@ -438,6 +355,15 @@ fn generate_and_download_xlsx_multi(
 ) -> Result<(), JsValue> {
     if all_sheets_data.is_empty() {
         return Err(JsValue::from_str("没有可导出的工作表数据"));
+    }
+
+    for (sheet_name, table_data) in &all_sheets_data {
+        if !table_data.has_effective_cells() {
+            return Err(JsValue::from_str(&format!(
+                "工作表 '{}' 没有可导出的数据",
+                sheet_name
+            )));
+        }
     }
 
     let total_sheets = all_sheets_data.len();
@@ -467,34 +393,11 @@ fn generate_and_download_xlsx_multi(
         .save_to_buffer()
         .map_err(|e| JsValue::from_str(&format!("生成 Excel 文件失败: {}", e)))?;
 
-    if xlsx_bytes.is_empty() {
-        return Err(JsValue::from_str("没有可导出的数据"));
-    }
-
     if let Some(callback) = progress_callback {
         report_progress(callback, 100.0, strict)?;
     }
 
     create_and_download_xlsx(&xlsx_bytes, filename)
-}
-
-/// 从全局 headerStyle 和 cellStyle JsValue 构建 StyleSheet
-fn build_global_style_sheet(
-    header_style: Option<&JsValue>,
-    cell_style: Option<&JsValue>,
-) -> Result<Option<StyleSheet>, JsValue> {
-    let hs = header_style.map(parse_cell_style).transpose()?.flatten();
-    let cs = cell_style.map(parse_cell_style).transpose()?.flatten();
-
-    if hs.is_none() && cs.is_none() {
-        return Ok(None);
-    }
-
-    Ok(Some(StyleSheet {
-        header_style: hs,
-        data_style: cs,
-        ..Default::default()
-    }))
 }
 
 #[cfg(all(test, target_arch = "wasm32"))]
