@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1792389860246,
+  "lastUpdate": 1798255423286,
   "repoUrl": "https://github.com/kurisu994/belobog-stellar-grid",
   "entries": {
     "Rust Benchmark": [
@@ -2783,6 +2783,102 @@ window.BENCHMARK_DATA = {
             "name": "csv_escape/公式文本",
             "value": 49,
             "range": "± 0",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "makise_kurisuu@outlook.jp",
+            "name": "Kurisu",
+            "username": "kurisu994"
+          },
+          "committer": {
+            "email": "makise_kurisuu@outlook.jp",
+            "name": "Kurisu",
+            "username": "kurisu994"
+          },
+          "distinct": true,
+          "id": "0c7b96f47671c641417074df63b64e2f5432b478",
+          "message": "🔖 chore(release): 升级版本至 v1.1.11",
+          "timestamp": "2026-12-26T11:05:57+08:00",
+          "tree_id": "4405c32242201155dab566c9283785980ea4631b",
+          "url": "https://github.com/kurisu994/belobog-stellar-grid/commit/0c7b96f47671c641417074df63b64e2f5432b478"
+        },
+        "date": 1798255422300,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "csv_generation/无BOM/100行x10列",
+            "value": 53909,
+            "range": "± 2810",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "csv_generation/无BOM/1000行x10列",
+            "value": 708550,
+            "range": "± 14103",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "csv_generation/无BOM/5000行x10列",
+            "value": 3589410,
+            "range": "± 91848",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "csv_generation/无BOM/1000行x50列",
+            "value": 3454802,
+            "range": "± 200000",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "csv_generation/带BOM/1000行x10列",
+            "value": 723691,
+            "range": "± 32912",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "xlsx_generation/无合并/100行x10列",
+            "value": 1119727,
+            "range": "± 20194",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "xlsx_generation/无合并/1000行x10列",
+            "value": 12432091,
+            "range": "± 288259",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "xlsx_generation/无合并/5000行x10列",
+            "value": 63567644,
+            "range": "± 3235020",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "xlsx_generation/无合并/1000行x50列",
+            "value": 69802997,
+            "range": "± 1722564",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "xlsx_generation/含合并/1000行x10列",
+            "value": 12538965,
+            "range": "± 303987",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "csv_escape/普通文本",
+            "value": 15,
+            "range": "± 0",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "csv_escape/公式文本",
+            "value": 27,
+            "range": "± 1",
             "unit": "ns/iter"
           }
         ]
