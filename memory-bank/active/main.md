@@ -2,9 +2,9 @@
 
 ## 目标与结果
 
-- 完成 `belobog-stellar-grid` 全仓库四域（`export-core`、`excel-preview`、`packages-fe`、`infra-docs`）全量审查修复、高内聚模块化拆分与全链路集成验收。
-- 所有改动已按独占白名单审查并通过 `git cherry-pick` 零冲突合入本地 `main`（均位于 `51775c9` 许可证切换提交之上），全链路静态检查、Rust 原生/WASM 测试、WASM 构建、六大前端子包构建与脚本回归、以及 Chromium Playwright 全量 E2E 全部通过。
-- 前置里程碑：`1.1.10` 的 GitHub Release、Pages 与七个 npm 包发布均已完成；`51775c9` 已完成许可证由 `MIT OR Apache-2.0` 切换为 `MITNC-1.0`。
+- 完成 `belobog-stellar-grid` **`v1.1.11`** 正式发布、代码与标签推送、npm 七包发布、GitHub Release 创建及 `gh-pages` / GitHub Pages 线上更新验收。
+- 本版本包含：四域（`export-core`、`excel-preview`、`packages-fe`、`infra-docs`）全量审查修复与高内聚模块化拆分、`MITNC-1.0` 许可证切换、以及发版前排雷（移除 `justfile` `bump-core` 改写 `peerDependencies` 锁文件死锁）。
+- 发布标签：`v1.1.11` 指向 `0c7b96f47671c641417074df63b64e2f5432b478`；后续 `main` 仅增加 CI Runner 适配提交 `7239696`（`browser-test` 固定 `ubuntu-24.04` 兼容 Playwright 1.58），未移动或篡改已发布标签。
 
 ## 合入记录（本地 main）
 
@@ -43,10 +43,26 @@
   - `node --test packages/scripts/prepare-publish.test.mjs packages/scripts/framework-regressions.test.mjs`：**83 passed, 0 failed**。
 - **浏览器全量 E2E**：`PLAYWRIGHT_HTML_OPEN=never just e2e`（Chromium）**69 passed, 0 failed**（14.7s），覆盖新增的流式 CSV、Worker XLSX、进度条失败恢复、样式 `xl/styles.xml` 校验、Excel 预览隐藏表默认不曝光与 JSON `maxRows` 截断及全部既有场景。
 
+## v1.1.11 发布、CI 与 gh-pages 验收结果（2026-12-26）
+
+- **版本与标签**：
+  - `0b3fe47`：修复 `justfile` `bump-core` 改写未发布 `peerDependencies` 引发 `--frozen-lockfile` 死锁，并同步 `examples/README.md` 版本号。
+  - `0c7b96f`：`🔖 chore(release): 升级版本至 v1.1.11`（标签 `v1.1.11` 锁定于此提交）。
+  - `7239696`：`🔧 ci(e2e): 固定浏览器测试 Runner 为 ubuntu-24.04 以兼容 Playwright`（因 `ubuntu-latest` 升级至 `ubuntu-26.04`，Playwright 1.58 暂不支持 26.04）。
+- **远端 CI 与 npm 七包发布**：
+  - `main` 门禁 CI `51889937867` 与固定 `v1.1.11` 标签补发 CI `51889963013` 均**全绿通过**（包含 Rust 1.85 MSRV、代码检查、WASM 与 Headless Chrome DOM 回归、`ubuntu-24.04` Playwright E2E、6 子包构建与 83 项脚本测试）。
+  - `51889963013` 的 `publish-npm` job (`160430863582`) 一次性完成主包与 6 个 `@bsg-export/*` 子包的 `1.1.11` 发布；已逐一核验公开 npm registry 全部 7 个包 `1.1.11` 返回 HTTP 200 且许可证均为 `SEE LICENSE IN LICENSE`。
+- **GitHub Release**：
+  - <https://github.com/kurisu994/belobog-stellar-grid/releases/tag/v1.1.11> 已公开创建，附带绿色 CI `51889963013` 构建并经 `wasm-opt -Oz` 优化的 `.wasm` / `.js` / `.d.ts` 三个产物。
+- **`gh-pages` 与 GitHub Pages**：
+  - 标签触发的 `Benchmark` 工作流 `51889615661`（`Rust Benchmark`、`WASM 体积追踪`、`部署示例页面`）及 `pages-build-deployment` `51890187097` 均绿色成功。
+  - `origin/gh-pages` 已自动更新至 `7eba7c8`（含基准提交 `770f6c8`，`dev/bench/` 历史数据完整保留）；已核验 `origin/gh-pages:pkg/package.json` 为 `1.1.11`、`origin/gh-pages:examples/cdn-export.html` 为 `@1.1.11`。
+  - 绿色 CI `wasm-package` 与 `origin/gh-pages:pkg/belobog_stellar_grid_bg.wasm` 的 SHA-256 比特级一致：`e4ee5deb85f87ea7c52173c0b7f2c40a91ce1d367c6d90f83181efdcf76ac7ed`。
+
 ## 当前阻塞与下一步
 
-1. **当前无阻塞**：全部变更已提交至本地 `main` 分支（未执行 `git push`），等待用户检视后决定推送或规划下一版本（如 `1.1.11` / `1.2.0`）发布。
-2. 推送到 GitHub 后，新版 `ci.yml` 将在 `main` 上自动运行完整门禁（含 Rust 1.85 MSRV 与 Headless Chrome `test_dom_regressions`），且不会触发 npm/Release 发布。
+1. **当前无阻塞**：`v1.1.11` 的 `main` 分支、标签、npm 7 包、GitHub Release 与 `gh-pages` / GitHub Pages 均已全部发布并验收完毕。
+2. 后续可在升级支持 `ubuntu-26.04` 的 `@playwright/test` 版本后，再评估是否将 `ci.yml` 中 `browser-test` 放回 `ubuntu-latest`。
 
 ## 未排期事项
 

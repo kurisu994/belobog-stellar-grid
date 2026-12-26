@@ -104,3 +104,10 @@
 - 联调踩坑 2（Playwright `0x0` 隐藏 checkbox 与 HTML reporter 挂起）：`examples/excel-preview.html` 的 `.switch input` 为 `width: 0; height: 0`，即使 `check({ force: true })` 也会报 `Element is outside of the viewport`，改点可见 `<label class="switch">` 并断言 `toBeChecked()` 后通过；另在非 CI 环境跑 Playwright 失败时 `reporter: 'html'` 默认启动端口 9323 常驻服务导致命令不退出，需传 `PLAYWRIGHT_HTML_OPEN=never` 或 `CI=true`。
 - 联调踩坑 3（本机 pnpm 12 `strictDepBuilds`）：本机 pnpm 12.30.1 在 `packages/vue` 执行 `pnpm install --frozen-lockfile` 时会因 `esbuild@0.25.12` 报 `ERR_PNPM_IGNORED_BUILDS` 并生成未跟踪 `packages/vue/pnpm-workspace.yaml`；验证时设 `pnpm_config_strict_dep_builds=false` 并清理该临时文件（CI 固定 pnpm 10 不受影响）。
 
+
+## 2026-12-26 发布 v1.1.11 与 gh-pages 同步部署验证
+
+- 发版前排雷（`peerDependencies` 锁文件死锁）：`justfile` 的 `bump-core` 原先会在 bump 时把 5 个子包源码 `package.json` 的 `peerDependencies["belobog-stellar-grid"]` 改写为尚未发布到 npm 的 `">=$new"`，在 `autoInstallPeers: true` 下会导致 CI `pnpm install --frozen-lockfile` 立即报 `ERR_PNPM_OUTDATED_LOCKFILE`，而本地更新锁文件又会报 `ERR_PNPM_NO_MATCHING_VERSION` 形成死锁。已在 `0b3fe47` 移除该改写，保持源码 `peerDependencies` 停留在最低兼容基线 `>=1.1.10`，并同步由 `bump-core` 更新 `examples/README.md` 版本号。
+- CI Runner 适配（`ubuntu-latest` 升级至 `ubuntu-26.04`）：`main` 与 `v1.1.11` 首次推送 CI 仅在 `browser-test` 失败（Playwright 1.58.2 报 `Playwright does not support chromium on ubuntu26.04-x64`），其余 Rust 1.85 MSRV、代码检查、WASM/Headless Chrome DOM 回归与 6 子包回归全绿。在 `7239696` 将 `browser-test` 固定为 `ubuntu-24.04` 推送 `main`（不移动 `v1.1.11` 标签），随后用 `gh workflow run ci.yml --ref main -f release_tag=v1.1.11` 触发 `51889963013` 全绿完成 npm 7 包发布（全部 HTTP 200，`SEE LICENSE IN LICENSE`），并基于该次绿色 CI `wasm-package` 产物创建 GitHub Release `v1.1.11`。
+- `gh-pages` 自动部署与比特级校验：标签触发的 `Benchmark` `51889615661` 与 `pages-build-deployment` `51890187097` 全绿，`origin/gh-pages` 更新至 `7eba7c8`（含基准提交 `770f6c8`，`dev/bench/` 保留完整），核验 `pkg/package.json` 为 `1.1.11`、`examples/cdn-export.html` 为 `@1.1.11`，且 Release 与 `gh-pages` 的 WASM SHA-256 均为 `e4ee5deb85f87ea7c52173c0b7f2c40a91ce1d367c6d90f83181efdcf76ac7ed`。
+
