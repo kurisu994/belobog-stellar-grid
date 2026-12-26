@@ -139,13 +139,24 @@ test.describe('数组直接导出 - export_data()', () => {
   test('错误处理：对象数组缺少 columns 配置', async ({ page }) => {
     await setupPage(page);
 
-    const dialogPromise = page.waitForEvent('dialog');
+    // onclick 同步触发 alert() 会阻塞 click()，必须在 click() 前注册 dialog 处理并接受弹窗
+    let dialogMessage = '';
+    const dialogHandled = new Promise<void>((resolve, reject) => {
+      page.once('dialog', async (dialog) => {
+        try {
+          dialogMessage = dialog.message();
+          await dialog.accept();
+          resolve();
+        } catch (error) {
+          reject(error);
+        }
+      });
+    });
+
     // 点击错误用法按钮
     await page.locator('button', { hasText: '测试错误用法' }).click();
-
-    const dialog = await dialogPromise;
-    expect(dialog.message()).toContain('成功捕获预期错误');
-    await dialog.accept();
+    await dialogHandled;
+    expect(dialogMessage).toContain('成功捕获预期错误');
 
     // 验证 console 中捕获了预期错误
     await expect.poll(() => consoleLogs.some((log) => log.includes('捕获到预期错误'))).toBe(true);

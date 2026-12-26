@@ -279,7 +279,9 @@ test.describe('示例导出回归', () => {
     // 开启“显示隐藏工作表”开关后，两个标签均可见并可切至隐藏表
     await page.locator('#max-rows').fill('1000');
     await page.locator('#max-rows').dispatchEvent('change');
-    await page.locator('#show-hidden-sheets').check({ force: true });
+    const hiddenSwitch = page.locator('label.switch:has(#show-hidden-sheets)');
+    await hiddenSwitch.click();
+    await expect(page.locator('#show-hidden-sheets')).toBeChecked();
     await expect(tabs).toHaveCount(2);
     await tabs.first().click();
     await expect.poll(async () => {
@@ -288,7 +290,8 @@ test.describe('示例导出回归', () => {
     }).toBe('秘密隐藏表');
 
     // 验证全隐藏工作簿在默认模式下不会硬编码 sheetIndex: 0 泄露隐藏表内容
-    await page.locator('#show-hidden-sheets').uncheck({ force: true });
+    await hiddenSwitch.click();
+    await expect(page.locator('#show-hidden-sheets')).not.toBeChecked();
     await page.locator('#btn-html').click();
     const allHiddenArchive = rewriteXlsxEntry(hiddenFirstArchive, 'xl/workbook.xml', (xml) => {
       const updated = xml.replace('<sheet name="公开可见表"', '<sheet name="公开可见表" state="hidden"');
