@@ -2,80 +2,39 @@
 //!
 //! ## 测试分布说明
 //!
-//! Excel 预览的核心单元测试位于以下模块的内联测试中：
-//! - `src/core/excel_reader.rs` — 解析逻辑、合并单元格、数据边界、多工作表
-//! - `src/core/excel_style.rs` — 样式解析、CSS 生成、颜色处理、数字格式化
-//! - `src/core/html_builder.rs` — HTML 拼装、XSS 防护、合并属性、Unicode
-//!
-//! ## 公共 API 限制
-//!
-//! `core` 模块为 `mod core`（非 `pub mod`），因此集成测试无法直接访问
-//! `excel_reader::parse_excel()` 等内部函数。
-//!
-//! 通过 `lib.rs` 导出的 WASM API（`parse_excel_to_html`、`parse_excel_to_json`、
-//! `get_excel_sheet_list`）返回 `JsValue`，仅在 `wasm32` 目标下可调用。
-//!
-//! TODO: `e2e/` 目前尚无 Excel 预览的 Playwright spec，这三个入口的端到端行为
-//! （多 Sheet 切换、隐藏 Sheet 过滤、样式还原）实际处于无覆盖状态，待补。
-//!
-//! 此文件验证：
-//! 1. 公共导出符号的编译正确性
-//! 2. 新增 Excel 预览功能不影响现有导出 API
+//! - 原生环境单元测试位于独立子模块测试文件：
+//!   - `src/core/excel_preflight/tests.rs` — ZIP/ODS 预检、前导字节/GeneralRef/uniqueCount 防护
+//!   - `src/core/excel_reader/tests.rs` — 工作表解析、跨边界合并投影、JSON 紧凑坐标、隐藏行列、条件格式
+//!   - `src/core/excel_style/tests.rs` — OOXML 样式/dxf/边框/主题色/数字与累计时长格式
+//!   - `src/core/html_builder/tests.rs` — HTML Table 拼装、XSS 防护与非有限尺寸兜底
+//! - 本文件在原生侧验证公开导出 API 兼容性与安全函数协同，在 `wasm32` 目标下执行真实
+//!   `parse_excel_to_html` / `parse_excel_to_json` / `get_excel_sheet_list` 端到端回归测试。
 
 // ============================================================================
-// 编译正确性验证
+// 原生环境：公开导出 API 兼容性与安全防线协同验证
 // ============================================================================
 
-/// 验证 Excel 预览相关的公共导出符号存在且可编译
-///
-/// 这些函数签名包含 `JsValue`，无法在非 wasm32 环境下调用，
-/// 但 `use` 导入验证了它们的存在性和类型正确性。
+/// 验证添加与重构 Excel 预览模块后，现有公共导出符号与枚举保持兼容
 #[test]
-fn test_excel_preview_exports_compile() {
-    // 验证 Excel 预览 API 函数符号已导出
-    // 这些函数接受 JsValue 参数，无法在非 wasm32 环境实际调用，
-    // 但 fn 指针赋值可验证它们在 lib.rs 中正确重导出
-    #[cfg(target_arch = "wasm32")]
-    {
-        use wasm_bindgen::JsValue;
-
-        // 文件字节以 &[u8] 传入（零拷贝），仅 options 与返回值走 JsValue
-        let _ = belobog_stellar_grid::parse_excel_to_html
-            as fn(&[u8], JsValue) -> Result<JsValue, JsValue>;
-        let _ = belobog_stellar_grid::parse_excel_to_json
-            as fn(&[u8], JsValue) -> Result<JsValue, JsValue>;
-        let _ = belobog_stellar_grid::get_excel_sheet_list as fn(&[u8]) -> Result<JsValue, JsValue>;
-    }
-}
-
-// ============================================================================
-// 现有导出 API 兼容性验证
-// ============================================================================
-
-/// 验证添加 Excel 预览功能后，现有的导出 API 仍然正常可用
-#[test]
-fn test_existing_exports_unaffected() {
-    // 验证核心导出符号未被破坏
+fn test_excel_preview_existing_exports_unaffected() {
     let _ = belobog_stellar_grid::validate_filename;
     let _ = belobog_stellar_grid::ensure_extension;
     let _ = belobog_stellar_grid::escape_csv_injection;
 
-    // 验证 ExportFormat 枚举仍然正常
-    let _csv = belobog_stellar_grid::ExportFormat::Csv;
-    let _xlsx = belobog_stellar_grid::ExportFormat::Xlsx;
+    assert_ne!(
+        belobog_stellar_grid::ExportFormat::Csv,
+        belobog_stellar_grid::ExportFormat::Xlsx
+    );
 }
 
-/// 验证文件名验证逻辑与 Excel 预览功能共存
+/// 验证文件名校验逻辑涵盖正常、边界、Unicode 与路径遍历恶意输入
 #[test]
-fn test_filename_validation_still_works() {
-    // 正常文件名
-    assert!(belobog_stellar_grid::validate_filename("报表.xlsx").is_ok());
+fn test_excel_preview_filename_validation_coexists() {
+    assert!(belobog_stellar_grid::validate_filename("报表🌸.xlsx").is_ok());
     assert!(belobog_stellar_grid::validate_filename("data.csv").is_ok());
-
-    // 空文件名仍应拒绝
     assert!(belobog_stellar_grid::validate_filename("").is_err());
+    assert!(belobog_stellar_grid::validate_filename("../evil.xlsx").is_err());
 
-    // 扩展名处理
     assert_eq!(
         belobog_stellar_grid::ensure_extension("预览数据", "xlsx"),
         "预览数据.xlsx"
@@ -86,21 +45,78 @@ fn test_filename_validation_still_works() {
     );
 }
 
-/// 验证 CSV 注入转义功能未受影响
+/// 验证 CSV 注入转义功能涵盖公式前缀、BOM 绕过与正常 Unicode 文本
 #[test]
-fn test_csv_injection_escape_still_works() {
-    // 公式前缀应被转义
+fn test_excel_preview_csv_injection_escape_coexists() {
     assert_eq!(
         belobog_stellar_grid::escape_csv_injection("=SUM(A1)"),
         "'=SUM(A1)"
     );
     assert_eq!(
-        belobog_stellar_grid::escape_csv_injection("+cmd|'/C calc'"),
+        belobog_stellar_grid::escape_csv_injection("\u{FEFF}+cmd|'/C calc'"),
         "'+cmd|'/C calc'"
     );
-    // 普通文本不应被修改
     assert_eq!(
-        belobog_stellar_grid::escape_csv_injection("正常数据"),
-        "正常数据"
+        belobog_stellar_grid::escape_csv_injection("正常数据🌸"),
+        "正常数据🌸"
     );
+}
+
+// ============================================================================
+// WASM 目标：真实 `parseExcelToHtml` / `parseExcelToJson` / `getExcelSheetList` 端到端测试
+// ============================================================================
+
+#[cfg(target_arch = "wasm32")]
+mod wasm_preview_tests {
+    use belobog_stellar_grid::{get_excel_sheet_list, parse_excel_to_html, parse_excel_to_json};
+    use wasm_bindgen::JsValue;
+    use wasm_bindgen_test::wasm_bindgen_test;
+
+    fn build_sample_xlsx() -> Vec<u8> {
+        let mut wb = rust_xlsxwriter::Workbook::new();
+        let ws = wb.add_worksheet();
+        ws.set_name("报表🌸").unwrap();
+        ws.merge_range(0, 0, 0, 2, "合并标题", &rust_xlsxwriter::Format::new())
+            .unwrap();
+        ws.write_string(1, 0, "<script>alert(1)</script>").unwrap();
+        ws.write_number(1, 1, 42.0).unwrap();
+        wb.save_to_buffer().unwrap()
+    }
+
+    #[wasm_bindgen_test]
+    fn test_excel_preview_wasm_signatures_and_roundtrip() {
+        // 与 src/core/mod.rs 的 Option<JsValue> 可选 options 签名保持一致
+        let html_fn: fn(&[u8], Option<JsValue>) -> Result<JsValue, JsValue> = parse_excel_to_html;
+        let json_fn: fn(&[u8], Option<JsValue>) -> Result<JsValue, JsValue> = parse_excel_to_json;
+        let list_fn: fn(&[u8]) -> Result<JsValue, JsValue> = get_excel_sheet_list;
+
+        let bytes = build_sample_xlsx();
+        let html = html_fn(&bytes, None).unwrap().as_string().unwrap();
+        assert!(html.contains("colspan=\"3\""));
+        assert!(html.contains("合并标题"));
+        assert!(!html.contains("<script>"));
+        assert!(html.contains("&lt;script&gt;"));
+
+        let json_val = json_fn(&bytes, None).unwrap();
+        let json_str = js_sys::JSON::stringify(&json_val)
+            .unwrap()
+            .as_string()
+            .unwrap();
+        assert!(json_str.contains("\"startRow\":0"));
+        assert!(json_str.contains("\"endCol\":2"));
+
+        let list_val = list_fn(&bytes).unwrap();
+        let list_str = js_sys::JSON::stringify(&list_val)
+            .unwrap()
+            .as_string()
+            .unwrap();
+        assert!(list_str.contains("报表🌸"));
+    }
+
+    #[wasm_bindgen_test]
+    fn test_excel_preview_wasm_rejects_empty_and_invalid_input() {
+        assert!(parse_excel_to_html(&[], None).is_err());
+        assert!(parse_excel_to_json(b"invalid", None).is_err());
+        assert!(get_excel_sheet_list(b"invalid").is_err());
+    }
 }
