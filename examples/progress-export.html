@@ -299,8 +299,8 @@
       <div class="info-box">
         <h3>🎯 功能说明</h3>
         <p>
-          这个示例展示了 <code>export_table()</code> 函数的使用。
-          当导出大型表格时，进度回调函数会实时更新进度条，让用户了解导出进度。
+          这个示例展示了 <code>export_table_to_csv_batch()</code> 和 <code>export_table_to_xlsx_batch()</code> 的使用。
+          当导出大型表格时，分批异步处理会在批次间让出主线程并实时更新进度条，让用户了解导出进度。
         </p>
       </div>
 
@@ -381,9 +381,12 @@
           const loadingProgress = document.getElementById("loading-progress");
           const tbody = document.getElementById("table-body");
           const exportBtn = document.getElementById("export-btn");
+          const exportXlsxBtn = document.getElementById("export-xlsx-btn");
 
           // 显示加载覆盖层
           loadingOverlay.classList.add("show");
+          exportBtn.disabled = true;
+          exportXlsxBtn.disabled = true;
           addLog(`🔄 开始生成 ${rowCount.toLocaleString()} 行数据...`);
 
           const worker = new Worker("./data-generator-worker.js");
@@ -396,7 +399,7 @@
               loadingProgress.textContent = `${progress}% (${processedCount.toLocaleString()} / ${totalCount.toLocaleString()})`;
             } else if (type === "complete") {
               // 数据生成完成，开始分片渲染
-              tbody.innerHTML = "";
+              tbody.replaceChildren();
 
               // 渲染配置
               const totalRows = rows.length;
@@ -415,22 +418,29 @@
                   const rowData = rows[i];
                   const row = document.createElement("tr");
 
-                  // 使用 innerHTML 构建行内容
-                  row.innerHTML = `
-                    <td>${rowData.id}</td>
-                    <td>${rowData.product}</td>
-                    <td><span class="badge badge-${
-                      rowData.category === "电子产品"
-                        ? "primary"
-                        : rowData.category === "家居用品"
-                          ? "success"
-                          : "warning"
-                    }">${rowData.category}</span></td>
-                    <td>${rowData.price}</td>
-                    <td>${rowData.stock}</td>
-                    <td>${rowData.sales}</td>
-                  `;
+                  const tdId = document.createElement("td");
+                  tdId.textContent = String(rowData.id);
+                  const tdProduct = document.createElement("td");
+                  tdProduct.textContent = String(rowData.product);
+                  const tdCategory = document.createElement("td");
+                  const badge = document.createElement("span");
+                  badge.className = `badge badge-${
+                    rowData.category === "电子产品"
+                      ? "primary"
+                      : rowData.category === "家居用品"
+                        ? "success"
+                        : "warning"
+                  }`;
+                  badge.textContent = String(rowData.category);
+                  tdCategory.appendChild(badge);
+                  const tdPrice = document.createElement("td");
+                  tdPrice.textContent = String(rowData.price);
+                  const tdStock = document.createElement("td");
+                  tdStock.textContent = String(rowData.stock);
+                  const tdSales = document.createElement("td");
+                  tdSales.textContent = String(rowData.sales);
 
+                  row.append(tdId, tdProduct, tdCategory, tdPrice, tdStock, tdSales);
                   fragment.appendChild(row);
                 }
 
@@ -454,6 +464,7 @@
                     addLog(`✅ 渲染完成！总耗时: ${duration}秒`);
                     document.getElementById("row-count").textContent = totalRows.toLocaleString();
                     exportBtn.disabled = false;
+                    exportXlsxBtn.disabled = false;
                     worker.terminate();
                     resolve();
                   });
@@ -467,6 +478,8 @@
 
           worker.onerror = function (error) {
             loadingOverlay.classList.remove("show");
+            exportBtn.disabled = false;
+            exportXlsxBtn.disabled = false;
             addLog("❌ 数据生成失败: " + error.message);
             worker.terminate();
             reject(error);
@@ -477,18 +490,21 @@
         });
       }
 
-      // 添加日志
-      function addLog(message, type = "info") {
+      // 添加日志（使用安全 DOM API 写入文本，避免拼接动态内容到 innerHTML）
+      function addLog(message) {
         const log = document.getElementById("log");
         const entry = document.createElement("div");
         entry.className = "log-entry";
 
-        const time = new Date().toLocaleTimeString("zh-CN");
-        entry.innerHTML = `
-                <span class="log-time">${time}</span>
-                <span class="log-message">${message}</span>
-            `;
+        const timeSpan = document.createElement("span");
+        timeSpan.className = "log-time";
+        timeSpan.textContent = new Date().toLocaleTimeString("zh-CN");
 
+        const messageSpan = document.createElement("span");
+        messageSpan.className = "log-message";
+        messageSpan.textContent = String(message);
+
+        entry.append(timeSpan, messageSpan);
         log.appendChild(entry);
         log.scrollTop = log.scrollHeight;
       }
@@ -513,16 +529,17 @@
       // 导出函数 - 带进度显示
       window.exportWithProgress = async function (format = "csv") {
         const isXlsx = format === "xlsx";
+        const btn = document.getElementById(isXlsx ? "export-xlsx-btn" : "export-btn");
+        const defaultLabel = isXlsx ? "📗 导出 Excel（分批异步）" : "🚀 导出 CSV（分批异步）";
+        const progressContainer = document.getElementById("progress-container");
+        const progressBar = document.getElementById("progress-bar");
+        const progressText = document.getElementById("progress-text");
+        const exportTimeElement = document.getElementById("export-time");
+
         try {
           await initWasm();
 
-          const btn = document.getElementById(isXlsx ? "export-xlsx-btn" : "export-btn");
-          const progressContainer = document.getElementById("progress-container");
-          const progressBar = document.getElementById("progress-bar");
-          const progressText = document.getElementById("progress-text");
-          const exportTimeElement = document.getElementById("export-time");
-
-          // 禁用按钮
+          // 禁用当前点击按钮
           btn.disabled = true;
           btn.textContent = isXlsx ? "⏳ 正在导出 Excel..." : "⏳ 正在导出 CSV...";
 
@@ -568,21 +585,18 @@
           addLog(`✅ 导出成功！文件名: ${filename}`);
           addLog(`⏱️ 耗时: ${duration} 秒`);
 
-          // 延迟隐藏进度条
+          // 延迟隐藏进度条并恢复当前按钮状态
           setTimeout(() => {
             progressContainer.classList.remove("show");
             btn.disabled = false;
-            btn.textContent = isXlsx ? "📗 导出 Excel（分批异步）" : "🚀 导出 CSV（分批异步）";
+            btn.textContent = defaultLabel;
           }, 2000);
         } catch (error) {
           addLog("❌ 导出失败: " + error);
           console.error("❌ 导出失败:", error);
 
-          const btn = document.getElementById("export-btn");
-          const progressContainer = document.getElementById("progress-container");
-
           btn.disabled = false;
-          btn.textContent = isXlsx ? "📗 导出 Excel（分批异步）" : "🚀 导出 CSV（分批异步）";
+          btn.textContent = defaultLabel;
           progressContainer.classList.remove("show");
         }
       };

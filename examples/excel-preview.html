@@ -617,6 +617,16 @@
             <span style="font-size: 14px; color: #666" id="styles-label">已开启</span>
           </div>
         </div>
+        <div class="option-item">
+          <label>👁️ 显示隐藏工作表</label>
+          <div class="switch-row">
+            <label class="switch">
+              <input type="checkbox" id="show-hidden-sheets" />
+              <span class="slider"></span>
+            </label>
+            <span style="font-size: 14px; color: #666" id="hidden-sheets-label">已关闭</span>
+          </div>
+        </div>
       </div>
 
       <!-- 模式切换 -->
@@ -647,8 +657,10 @@
       // =====================================================================
       let wasmReady = false;
       let fileBuffer = null;
-      let sheetList = [];
-      let activeSheet = 0;
+      let allSheets = [];
+      let visibleSheets = [];
+      // 始终保存工作簿中的真实 sheet.index；无可见工作表时为 null，避免硬编码 0 绕过 skipHidden。
+      let activeSheetIndex = null;
       let currentMode = "html";
 
       // =====================================================================
@@ -694,12 +706,39 @@
       // 选项读取
       // =====================================================================
       function getOptions() {
-        return {
-          sheetIndex: activeSheet,
-          maxRows: parseInt($("max-rows").value) || 1000,
+        const showHidden = $("show-hidden-sheets").checked;
+        const opts = {
+          maxRows: parseInt($("max-rows").value, 10) || 1000,
           includeStyles: $("include-styles").checked,
           trimEmpty: true,
+          skipHidden: !showHidden,
         };
+        if (activeSheetIndex !== null) {
+          opts.sheetIndex = activeSheetIndex;
+        }
+        return opts;
+      }
+
+      // =====================================================================
+      // 同步可见工作表列表与默认选中索引
+      // =====================================================================
+      function syncVisibleSheets(preferFirst = false) {
+        const showHidden = $("show-hidden-sheets").checked;
+        visibleSheets = showHidden ? allSheets : allSheets.filter((sheet) => !sheet.hidden);
+        const hiddenCount = allSheets.filter((sheet) => sheet.hidden).length;
+        $("info-sheets").textContent =
+          !showHidden && hiddenCount > 0
+            ? `${visibleSheets.length}（已隐藏 ${hiddenCount}）`
+            : String(visibleSheets.length);
+
+        const keepCurrent =
+          !preferFirst &&
+          activeSheetIndex !== null &&
+          visibleSheets.some((sheet) => sheet.index === activeSheetIndex);
+        if (!keepCurrent) {
+          activeSheetIndex = visibleSheets.length > 0 ? visibleSheets[0].index : null;
+        }
+        renderSheetTabs();
       }
 
       // =====================================================================
@@ -735,18 +774,15 @@
         $("mode-toggle").classList.add("show");
         $("preview-wrapper").classList.add("show");
 
-        // 获取工作表列表
+        // 获取工作表列表（默认过滤隐藏工作表，首次预览取首个可见表的真实 index）
         try {
-          sheetList = getExcelSheetList(data);
-          $("info-sheets").textContent = sheetList.length;
-          renderSheetTabs();
+          allSheets = getExcelSheetList(data);
+          syncVisibleSheets(true);
         } catch (e) {
           showError("无法读取工作表列表: " + e);
           return;
         }
 
-        // 解析并渲染首个工作表
-        activeSheet = 0;
         await renderPreview();
       }
 
@@ -806,13 +842,10 @@
           $("mode-toggle").classList.add("show");
           $("preview-wrapper").classList.add("show");
 
-          // 获取工作表列表
-          sheetList = getExcelSheetList(data);
-          $("info-sheets").textContent = sheetList.length;
-          renderSheetTabs();
+          // 获取工作表列表（默认过滤隐藏工作表）
+          allSheets = getExcelSheetList(data);
+          syncVisibleSheets(true);
 
-          // 解析并渲染首个工作表
-          activeSheet = 0;
           await renderPreview();
         } catch (e) {
           showError("远程文件加载失败: " + e);
@@ -835,18 +868,22 @@
       // =====================================================================
       function renderSheetTabs() {
         const container = $("sheet-tabs");
-        container.innerHTML = "";
-        container.classList.add("show");
+        container.replaceChildren();
+        container.classList.toggle("show", visibleSheets.length > 0);
 
-        sheetList.forEach((sheet, idx) => {
+        visibleSheets.forEach((sheet) => {
           const tab = document.createElement("button");
-          tab.className = "sheet-tab" + (idx === activeSheet ? " active" : "");
-          tab.textContent = `${sheet.name} `;
+          tab.className = "sheet-tab" + (sheet.index === activeSheetIndex ? " active" : "");
+          tab.dataset.sheetIndex = String(sheet.index);
+          if (sheet.hidden) {
+            tab.dataset.hidden = "true";
+          }
+          tab.textContent = sheet.hidden ? `${sheet.name} [隐藏] ` : `${sheet.name} `;
           const rowCount = document.createElement("span");
           rowCount.className = "row-count";
           rowCount.textContent = `(${sheet.rows}行×${sheet.cols}列)`;
           tab.appendChild(rowCount);
-          tab.onclick = () => switchSheet(idx);
+          tab.onclick = () => switchSheet(sheet.index);
           container.appendChild(tab);
         });
       }
@@ -854,13 +891,15 @@
       // =====================================================================
       // 切换工作表
       // =====================================================================
-      async function switchSheet(index) {
-        if (index === activeSheet) return;
-        activeSheet = index;
+      async function switchSheet(realSheetIndex) {
+        if (realSheetIndex === activeSheetIndex) return;
+        activeSheetIndex = realSheetIndex;
 
         // 更新标签高亮
         const tabs = $("sheet-tabs").querySelectorAll(".sheet-tab");
-        tabs.forEach((t, i) => t.classList.toggle("active", i === index));
+        tabs.forEach((t) => {
+          t.classList.toggle("active", Number(t.dataset.sheetIndex) === activeSheetIndex);
+        });
 
         await renderPreview();
       }
@@ -890,6 +929,27 @@
         // 延迟一帧让加载动画显示
         await new Promise((r) => requestAnimationFrame(r));
 
+        const showHidden = $("show-hidden-sheets").checked;
+        if (allSheets.length > 0 && visibleSheets.length === 0 && !showHidden) {
+          $("info-rows").textContent = "0";
+          if (currentMode === "html") {
+            $("html-preview").style.display = "";
+            $("json-preview").classList.remove("show");
+            const notice = document.createElement("p");
+            notice.style.color = "#666";
+            notice.style.padding = "24px";
+            notice.style.textAlign = "center";
+            notice.textContent = "当前工作簿中所有工作表均为隐藏状态，请开启上方“显示隐藏工作表”开关后查看。";
+            $("html-preview").replaceChildren(notice);
+          } else {
+            $("html-preview").style.display = "none";
+            $("json-preview").classList.add("show");
+            $("json-content").textContent = JSON.stringify({ sheets: [], activeSheet: 0 }, null, 2);
+          }
+          hideLoading();
+          return;
+        }
+
         const data = new Uint8Array(fileBuffer);
         const opts = getOptions();
 
@@ -902,24 +962,17 @@
             $("html-preview").innerHTML = html;
 
             // 更新当前表行数
-            const sheet = sheetList[activeSheet];
-            if (sheet) {
-              $("info-rows").textContent = sheet.rows;
-            }
+            const sheet = allSheets.find((s) => s.index === activeSheetIndex);
+            $("info-rows").textContent = sheet ? String(sheet.rows) : "0";
           } else {
             $("html-preview").style.display = "none";
             $("json-preview").classList.add("show");
 
-            const json = parseExcelToJson(data, {
-              sheetIndex: opts.sheetIndex,
-              includeStyles: opts.includeStyles,
-            });
+            const json = parseExcelToJson(data, opts);
             $("json-content").textContent = JSON.stringify(json, null, 2);
 
-            const sheet = sheetList[activeSheet];
-            if (sheet) {
-              $("info-rows").textContent = sheet.rows;
-            }
+            const sheet = allSheets.find((s) => s.index === activeSheetIndex);
+            $("info-rows").textContent = sheet ? String(sheet.rows) : "0";
           }
         } catch (e) {
           showError("解析失败: " + e);
@@ -935,6 +988,12 @@
       $("max-rows").addEventListener("change", () => renderPreview());
       $("include-styles").addEventListener("change", () => {
         $("styles-label").textContent = $("include-styles").checked ? "已开启" : "已关闭";
+        renderPreview();
+      });
+      $("show-hidden-sheets").addEventListener("change", () => {
+        $("hidden-sheets-label").textContent = $("show-hidden-sheets").checked ? "已开启" : "已关闭";
+        if (!fileBuffer) return;
+        syncVisibleSheets(false);
         renderPreview();
       });
 

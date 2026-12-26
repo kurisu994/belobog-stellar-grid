@@ -434,18 +434,21 @@
             }
         }
 
-        // 添加日志
+        // 添加日志（使用安全 DOM API 写入文本，避免拼接动态内容到 innerHTML）
         function addLog(message) {
             const log = document.getElementById('log');
             const entry = document.createElement('div');
             entry.className = 'log-entry';
 
-            const time = new Date().toLocaleTimeString('zh-CN');
-            entry.innerHTML = `
-                <span class="log-time">${time}</span>
-                <span class="log-message">${message}</span>
-            `;
+            const timeSpan = document.createElement('span');
+            timeSpan.className = 'log-time';
+            timeSpan.textContent = new Date().toLocaleTimeString('zh-CN');
 
+            const messageSpan = document.createElement('span');
+            messageSpan.className = 'log-message';
+            messageSpan.textContent = String(message);
+
+            entry.append(timeSpan, messageSpan);
             log.appendChild(entry);
             log.scrollTop = log.scrollHeight;
         }
@@ -497,19 +500,43 @@
             setTimeout(() => {
                 const rowCount = 5000;
 
-                // 生成表 1 数据
-                let html1 = '';
-                for(let i=0; i<rowCount; i++) {
-                    html1 += `<tr><td>${i+1}</td><td>Item-${Math.random().toString(36).substr(2,5)}</td><td>${Math.floor(Math.random()*1000)}</td><td>2024-02-12</td></tr>`;
+                // 生成表 1 数据（使用安全 DOM API）
+                const frag1 = document.createDocumentFragment();
+                for (let i = 0; i < rowCount; i++) {
+                    const tr = document.createElement('tr');
+                    const values = [
+                        String(i + 1),
+                        `Item-${Math.random().toString(36).slice(2, 7)}`,
+                        String(Math.floor(Math.random() * 1000)),
+                        '2024-02-12',
+                    ];
+                    for (const value of values) {
+                        const td = document.createElement('td');
+                        td.textContent = value;
+                        tr.appendChild(td);
+                    }
+                    frag1.appendChild(tr);
                 }
-                tbody1.innerHTML = html1;
+                tbody1.replaceChildren(frag1);
 
-                // 生成表 2 数据
-                let html2 = '';
-                for(let i=0; i<rowCount; i++) {
-                    html2 += `<tr><td>Code-${10000+i}</td><td>这是第 ${i+1} 条记录的描述信息</td><td>${Math.random()>0.5?'Active':'Inactive'}</td><td>无备注</td></tr>`;
+                // 生成表 2 数据（使用安全 DOM API）
+                const frag2 = document.createDocumentFragment();
+                for (let i = 0; i < rowCount; i++) {
+                    const tr = document.createElement('tr');
+                    const values = [
+                        `Code-${10000 + i}`,
+                        `这是第 ${i + 1} 条记录的描述信息`,
+                        Math.random() > 0.5 ? 'Active' : 'Inactive',
+                        '无备注',
+                    ];
+                    for (const value of values) {
+                        const td = document.createElement('td');
+                        td.textContent = value;
+                        tr.appendChild(td);
+                    }
+                    frag2.appendChild(tr);
                 }
-                tbody2.innerHTML = html2;
+                tbody2.replaceChildren(frag2);
 
                 status.innerText = `✅ 已生成 ${rowCount * 2} 行数据`;
                 container.style.display = 'block';

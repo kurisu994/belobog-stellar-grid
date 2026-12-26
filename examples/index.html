@@ -407,6 +407,38 @@
             >样式定制</span
           >
         </a>
+
+        <!-- 流式导出示例 -->
+        <a href="streaming-export.html" class="example-card">
+          <div class="example-icon">🌊</div>
+          <div class="example-title">流式导出</div>
+          <div class="example-desc">使用 export_data_streaming() 按块异步提取与编码大数据集 CSV</div>
+          <ul class="example-features">
+            <li>分块异步提取编码</li>
+            <li>让出主线程不卡顿</li>
+            <li>降低单次编码缓冲峰值</li>
+            <li>流式 vs 常规耗时对比</li>
+          </ul>
+          <span class="example-tag" style="background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%); color: white"
+            >流式异步</span
+          >
+        </a>
+
+        <!-- 性能基准测试示例 -->
+        <a href="benchmark.html" class="example-card">
+          <div class="example-icon">⏱️</div>
+          <div class="example-title">性能基准测试</div>
+          <div class="example-desc">端到端测试 WASM 初始化、DOM 导出、纯数据与树形数据导出耗时</div>
+          <ul class="example-features">
+            <li>WASM 初始化计时</li>
+            <li>DOM / 纯数据 CSV & XLSX</li>
+            <li>树形数据导出基准</li>
+            <li>多轮中位数统计</li>
+          </ul>
+          <span class="example-tag" style="background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%); color: white"
+            >性能基准</span
+          >
+        </a>
       </div>
 
       <div class="info-section">
@@ -426,7 +458,7 @@
       <footer>
         <p>
           ⭐ <a href="https://github.com/kurisu994/belobog-stellar-grid" target="_blank">GitHub 仓库</a>
-          | 📄 许可证: MIT OR Apache-2.0
+          | 📄 许可证: MIT + NO CLAUDE License (MITNC-1.0)
         </p>
       </footer>
     </div>

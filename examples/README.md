@@ -441,6 +441,119 @@ const visibleSheets = sheets.filter(s => !s.hidden);
 visibleSheets.forEach(s => console.log(`${s.name} (${s.rows}×${s.cols})`));
 ```
 
+---
+
+### 11. cdn-export.html - CDN 直接引入示例 🌐
+
+**功能**：
+
+- ✅ 无需 Node.js、Webpack 或 Vite 等构建工具
+- ✅ 通过 `<script type="module">` 直接从 unpkg CDN 引入 ES Modules 与配套 `.wasm` 文件
+- ✅ 开箱支持 CSV 与 XLSX 双格式导出
+
+**适用场景**：
+
+- 静态页面 / 遗留系统快速接入导出能力
+- 轻量原型验证
+
+**关键代码**：
+
+```html
+<script type="module">
+  import init, { export_table, ExportFormat } from "https://unpkg.com/belobog-stellar-grid@1.1.11/belobog_stellar_grid.js";
+
+  await init();
+  export_table("demo-table", "CDN_示例数据.xlsx", ExportFormat.Xlsx);
+</script>
+```
+
+---
+
+### 12. style-export.html - Excel 样式定制导出示例 🎨
+
+**功能**：
+
+- ✅ 全局样式（`headerStyle` / `cellStyle`）
+- ✅ 列级样式与列宽（`columns[].style` / `columns[].headerStyle` / `columns[].width`）
+- ✅ 单元格条件样式（`{ value, style }`）
+- ✅ 三级样式叠加（单元格 > 列级 > 全局）
+- ✅ DOM 表格样式化导出（`export_table` 全局表头与数据样式）
+
+**适用场景**：
+
+- 需要带表头配色、边框、对齐、条件高亮与列宽的规范化报表导出
+- 注意：为防 Excel 公式注入，XLSX 单元格统一通过纯文本写入，样式聚焦字体、字号、颜色、背景、对齐、边框与自动换行
+
+**关键代码**：
+
+```javascript
+import init, { export_data, ExportFormat } from "../pkg/belobog_stellar_grid.js";
+
+await init();
+
+export_data(data, {
+  filename: "三级样式叠加示例.xlsx",
+  format: ExportFormat.Xlsx,
+  columns: [
+    { title: "科目", key: "0", width: 15 },
+    { title: "金额", key: "1", width: 15, style: { align: "right" } },
+  ],
+  headerStyle: { bold: true, fontColor: "#FFFFFF", backgroundColor: "#1F3864", align: "center" },
+  cellStyle: { border: true, fontSize: 11, textWrap: true },
+});
+```
+
+---
+
+### 13. streaming-export.html - 流式导出示例 🌊
+
+**功能**：
+
+- ✅ 使用 `export_data_streaming()` 按 `chunkSize` 行分块异步提取与编码 CSV
+- ✅ 分块间让出主线程，降低单次编码缓冲峰值
+- ✅ 流式导出 vs 常规导出耗时对比与实时进度条
+- ✅ `format = ExportFormat.Xlsx` 时自动回退到同步逻辑
+
+**适用场景**：
+
+- 10 万行以上纯 JS 数据导出 CSV 且需要保持页面响应
+- 需要可调分块大小与实时进度反馈的大数据导出
+
+**关键代码**：
+
+```javascript
+import init, { export_data_streaming, ExportFormat } from "../pkg/belobog_stellar_grid.js";
+
+await init();
+
+await export_data_streaming(largeData, {
+  columns: [
+    { title: "ID", key: "id" },
+    { title: "产品名称", key: "name" },
+  ],
+  filename: "streaming_csv_100000",
+  format: ExportFormat.Csv,
+  chunkSize: 5000,
+  progressCallback: (progress) => console.log(`${Math.round(progress)}%`),
+});
+```
+
+---
+
+### 14. benchmark.html - 性能基准测试示例 ⏱️
+
+**功能**：
+
+- ✅ 测量 WASM 模块初始化耗时
+- ✅ DOM 表格 CSV / XLSX 导出（1000 行 × 10 列）多轮中位数基准
+- ✅ 纯数据 CSV / XLSX 导出（1000 行）与树形数据 XLSX 导出（约 584 节点）基准
+- ✅ 暴露 `window.benchmark*` 与 `window.getAllBenchmarkResults()` 供 Playwright E2E 自动化采集
+
+**适用场景**：
+
+- 验证性能优化效果与端到端回归监控
+- 本地或 CI 中运行 `pnpm --dir e2e exec playwright test tests/benchmark.spec.ts`
+
 ## 🎯 使用指南
 
 ### 基本使用流程
@@ -566,7 +679,7 @@ async function exportAll() {
 
 ## 📖 API 参考
 
-### export_table(table_id, filename?, format?, exclude_hidden?, progress_callback?, with_bom?, strict_progress_callback?)
+### export_table(table_id, filename?, format?, exclude_hidden?, progress_callback?, with_bom?, strict_progress_callback?, header_style?, cell_style?)
 
 统一导出 HTML 表格为 CSV 或 Excel 文件。
 
@@ -579,12 +692,14 @@ async function exportAll() {
 - `progress_callback` (function, 可选): 进度回调函数，接收 0-100 的进度值
 - `with_bom` (boolean, 可选): 是否在文件开头添加 BOM (仅 CSV)，解决 Excel 中文乱码，默认 false
 - `strict_progress_callback` (boolean, 可选): 是否启用严格进度回调模式，默认 false。启用后进度回调失败将中止导出
+- `header_style` (CellStyle, 可选): 全局表头样式（仅 XLSX 有效）
+- `cell_style` (CellStyle, 可选): 全局数据单元格样式（仅 XLSX 有效）
 
 **返回**：无（成功）或抛出异常（失败）
 
 ---
 
-### export_table_to_csv_batch(table_id, tbody_id?, filename?, batch_size?, exclude_hidden?, callback?, with_bom?)
+### export_table_to_csv_batch(table_id, tbody_id?, filename?, batch_size?, exclude_hidden?, callback?, with_bom?, strict_progress_callback?)
 
 分批异步导出表格为 CSV，适用于大数据量导出。
 
@@ -597,12 +712,13 @@ async function exportAll() {
 - `exclude_hidden` (boolean, 可选): 是否排除隐藏行列，默认 false
 - `callback` (function, 可选): 进度回调函数
 - `with_bom` (boolean, 可选): 是否添加 UTF-8 BOM（仅 CSV），默认 false
+- `strict_progress_callback` (boolean, 可选): 是否启用严格进度回调模式，默认 false
 
 **返回**：Promise<void>
 
 ---
 
-### export_table_to_xlsx_batch(table_id, tbody_id?, filename?, batch_size?, exclude_hidden?, callback?) 🆕
+### export_table_to_xlsx_batch(table_id, tbody_id?, filename?, batch_size?, exclude_hidden?, callback?, strict_progress_callback?, header_style?, cell_style?) 🆕
 
 分批异步导出表格为 Excel，解决大数据量 Excel 导出卡死问题。
 
@@ -614,6 +730,9 @@ async function exportAll() {
 - `batch_size` (number, 可选): 每批处理的行数，默认 1000
 - `exclude_hidden` (boolean, 可选): 是否排除隐藏行列，默认 false
 - `callback` (function, 可选): 进度回调函数，接收 0-100 的进度值
+- `strict_progress_callback` (boolean, 可选): 是否启用严格进度回调模式，默认 false
+- `header_style` (CellStyle, 可选): 全局表头样式
+- `cell_style` (CellStyle, 可选): 全局数据单元格样式
 
 **特性**：
 
@@ -647,7 +766,7 @@ async function exportAll() {
 
 ---
 
-### export_tables_xlsx(sheets, filename?, progress_callback?)
+### export_tables_xlsx(sheets, filename?, progress_callback?, strict_progress_callback?, header_style?, cell_style?)
 
 多工作表同步导出为 Excel 文件。
 
@@ -656,12 +775,15 @@ async function exportAll() {
 - `sheets` (Array): 工作表配置数组，每个元素为 `{ tableId, sheetName?, excludeHidden? }`
 - `filename` (string, 可选): 导出文件名
 - `progress_callback` (function, 可选): 进度回调函数
+- `strict_progress_callback` (boolean, 可选): 是否启用严格进度回调模式，默认 false
+- `header_style` (CellStyle, 可选): 全局表头样式
+- `cell_style` (CellStyle, 可选): 全局数据单元格样式
 
 **返回**：无（成功）或抛出异常（失败）
 
 ---
 
-### export_tables_to_xlsx_batch(sheets, filename?, batch_size?, progress_callback?)
+### export_tables_to_xlsx_batch(sheets, filename?, batch_size?, progress_callback?, strict_progress_callback?, header_style?, cell_style?)
 
 多工作表异步分批导出为 Excel 文件，适用于大数据量。
 
@@ -671,6 +793,19 @@ async function exportAll() {
 - `filename` (string, 可选): 导出文件名
 - `batch_size` (number, 可选): 每批处理的行数，默认 1000
 - `progress_callback` (function, 可选): 进度回调函数
+- `strict_progress_callback` (boolean, 可选): 是否启用严格进度回调模式，默认 false
+- `header_style` (CellStyle, 可选): 全局表头样式
+- `cell_style` (CellStyle, 可选): 全局数据单元格样式
+
+**返回**：Promise<void>
+
+---
+
+### export_data_streaming(data, options?)
+
+按分块异步提取与编码导出 JavaScript 数据为 CSV（降低单次编码缓冲峰值并在分块间让出主线程；`format = ExportFormat.Xlsx` 时自动回退到同步逻辑）。
+
+**参数**：同 `export_data`，`options` 额外支持 `chunkSize`（默认 `5000`）。
 
 **返回**：Promise<void>
 
@@ -753,7 +888,7 @@ const filename = `${reportType}_${date}.csv`;
 
 ## 📄 许可证
 
-与主项目相同：MIT OR Apache-2.0
+与主项目相同：[MIT + NO CLAUDE License (MITNC-1.0)](../LICENSE)
 
 ---
 

@@ -248,7 +248,7 @@
       <pre><code><span class="code-comment">&lt;!-- 需要设置 type="module" 支持 ES Modules --&gt;</span>
 &lt;script <span class="code-keyword">type</span>="module"&gt;
   <span class="code-comment">// 从 unpkg 引入 JS 包装器。它会自动解析相对路径加载 WASM</span>
-  <span class="code-keyword">import</span> init, { export_table, ExportFormat } <span class="code-keyword">from</span> <span class="code-string">"https://unpkg.com/belobog-stellar-grid@1.1.10/belobog_stellar_grid.js"</span>;
+  <span class="code-keyword">import</span> init, { export_table, ExportFormat } <span class="code-keyword">from</span> <span class="code-string">"https://unpkg.com/belobog-stellar-grid@1.1.11/belobog_stellar_grid.js"</span>;
   
   <span class="code-comment">// 初始化 WebAssembly 模块（会自动从 CDN 拉取 .wasm 文件）</span>
   <span class="code-keyword">await</span> <span class="code-function">init</span>();
@@ -272,12 +272,19 @@
       const isGitHubPages = location.hostname.endsWith("github.io");
       const wasmModuleUrl = isGitHubPages
         ? "../pkg/belobog_stellar_grid.js"
-        : "https://unpkg.com/belobog-stellar-grid@1.1.10/belobog_stellar_grid.js";
+        : "https://unpkg.com/belobog-stellar-grid@1.1.11/belobog_stellar_grid.js";
       const { default: init, export_table, ExportFormat } = await import(wasmModuleUrl);
 
       const btnCsv = document.getElementById("btn-csv");
       const btnXlsx = document.getElementById("btn-xlsx");
       const statusMsg = document.getElementById("status-msg");
+
+      function setStatus(className, text) {
+        const span = document.createElement("span");
+        span.className = className;
+        span.textContent = text;
+        statusMsg.replaceChildren(span);
+      }
 
       async function bootstrap() {
         try {
@@ -285,7 +292,7 @@
           await init();
 
           // 更新 UI
-          statusMsg.innerHTML = '<span class="success">✅ WASM 初始化成功！可以点击按钮导出了。</span>';
+          setStatus("success", "✅ WASM 初始化成功！可以点击按钮导出了。");
           btnCsv.disabled = false;
           btnXlsx.disabled = false;
 
@@ -297,7 +304,7 @@
             export_table("demo-table", "CDN_示例数据.xlsx", ExportFormat.Xlsx);
           };
         } catch (e) {
-          statusMsg.innerHTML = `<span class="error">❌ WASM 加载失败：${e.message || e}</span>`;
+          setStatus("error", `❌ WASM 加载失败：${e?.message || e}`);
           console.error(e);
         }
       }
