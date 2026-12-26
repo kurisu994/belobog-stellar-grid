@@ -108,14 +108,20 @@ bump-core level:
     ' README.md
     echo "✅ README.md 徽章与 CDN 版本已更新: $current -> $new"
 
-    # 更新 examples/cdn-export.html 中的 CDN 版本号并校验生效
+    # 更新 examples/cdn-export.html 与 examples/README.md 中的 CDN 版本号并校验生效
     CURRENT_VER="$current" NEW_VER="$new" perl -0777 -i -pe '
         my $cdn = s/belobog-stellar-grid\@\Q$ENV{CURRENT_VER}\E/belobog-stellar-grid\@$ENV{NEW_VER}/g;
         die "❌ examples/cdn-export.html 未找到 belobog-stellar-grid\@$ENV{CURRENT_VER}\n" unless $cdn > 0;
     ' examples/cdn-export.html
     echo "✅ examples/cdn-export.html CDN 版本已更新: $current -> $new"
 
-    # 同步全部 6 个子包版本号
+    CURRENT_VER="$current" NEW_VER="$new" perl -0777 -i -pe '
+        my $cdn = s/belobog-stellar-grid\@\Q$ENV{CURRENT_VER}\E/belobog-stellar-grid\@$ENV{NEW_VER}/g;
+        die "❌ examples/README.md 未找到 belobog-stellar-grid\@$ENV{CURRENT_VER}\n" unless $cdn > 0;
+    ' examples/README.md
+    echo "✅ examples/README.md CDN 版本已更新: $current -> $new"
+
+    # 同步全部 6 个子包版本号（保留 peerDependencies.belobog-stellar-grid 最低兼容基线，避免破坏子包 pnpm-lock.yaml）
     for pkg in packages/types packages/worker packages/react packages/vue packages/svelte packages/solid; do
         if [ -f "$pkg/package.json" ]; then
             NEW_VER="$new" perl -0777 -i -pe '
@@ -123,17 +129,6 @@ bump-core level:
                 die "❌ $ARGV 未找到 version 字段\n" unless $n > 0;
             ' "$pkg/package.json"
             echo "✅ $pkg/package.json 版本已更新: -> $new"
-        fi
-    done
-
-    # 同步 5 个子包 peerDependencies 中的主包最低版本要求
-    for pkg in packages/worker packages/react packages/vue packages/svelte packages/solid; do
-        if [ -f "$pkg/package.json" ]; then
-            NEW_VER="$new" perl -0777 -i -pe '
-                my $n = s/"belobog-stellar-grid":\s*">=[^"]*"/"belobog-stellar-grid": ">=$ENV{NEW_VER}"/g;
-                die "❌ $ARGV 未找到 peerDependencies.belobog-stellar-grid\n" unless $n > 0;
-            ' "$pkg/package.json"
-            echo "✅ $pkg/package.json peerDependencies.belobog-stellar-grid 已同步: -> >=$new"
         fi
     done
 
@@ -182,6 +177,7 @@ ci-release level: check test
             README.md \
             CHANGELOG.md \
             examples/cdn-export.html \
+            examples/README.md \
             packages/types/package.json \
             packages/worker/package.json \
             packages/react/package.json \
@@ -199,7 +195,7 @@ ci-release level: check test
 
     echo ""
     echo "📋 将要执行的操作:"
-    echo "   1. git add Cargo.toml Cargo.lock README.md CHANGELOG.md examples/cdn-export.html packages/*/package.json"
+    echo "   1. git add Cargo.toml Cargo.lock README.md CHANGELOG.md examples/cdn-export.html examples/README.md packages/*/package.json"
     echo "   2. git commit -m \"$commit_msg\""
     echo "   3. git tag v$new"
     echo "   4. git push origin main --tags"
@@ -229,6 +225,7 @@ ci-release level: check test
         README.md \
         CHANGELOG.md \
         examples/cdn-export.html \
+        examples/README.md \
         packages/types/package.json \
         packages/worker/package.json \
         packages/react/package.json \
