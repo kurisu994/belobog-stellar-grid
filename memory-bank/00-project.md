@@ -13,7 +13,7 @@ description: 项目定位、功能边界、核心用户流与产品约束（开�
 `belobog-stellar-grid` 是一个 **Rust + WebAssembly 表格导出库**，让浏览器端把 HTML 表格或 JS 数据导出为 **CSV / XLSX** 文件，并支持 **Excel 文件在线预览**。
 
 - 包名：`belobog-stellar-grid`
-- 版本：`1.1.10`
+- 版本：`1.1.11`
 - 许可：`MIT + NO CLAUDE License (MITNC-1.0)`
 - 仓库：<https://github.com/kurisu994/belobog-stellar-grid>
 - 产物类型：`cdylib`（wasm）+ `rlib`
@@ -47,7 +47,7 @@ description: 项目定位、功能边界、核心用户流与产品约束（开�
 | `@bsg-export/worker` | Web Worker 封装 |
 | `examples/` | 14 个可直接打开的示例页面（含导航页 `index.html` 共 15 个 HTML 文件） |
 
-> 所有子包版本与主库保持一致（当前 `1.1.10`）。
+> 所有子包版本与主库保持一致（当前 `1.1.11`）。
 
 ## 功能范围
 

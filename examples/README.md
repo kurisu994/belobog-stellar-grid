@@ -460,7 +460,7 @@ visibleSheets.forEach(s => console.log(`${s.name} (${s.rows}×${s.cols})`));
 
 ```html
 <script type="module">
-  import init, { export_table, ExportFormat } from "https://unpkg.com/belobog-stellar-grid@1.1.10/belobog_stellar_grid.js";
+  import init, { export_table, ExportFormat } from "https://unpkg.com/belobog-stellar-grid@1.1.11/belobog_stellar_grid.js";
 
   await init();
   export_table("demo-table", "CDN_示例数据.xlsx", ExportFormat.Xlsx);

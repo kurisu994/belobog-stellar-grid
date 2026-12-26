@@ -86,7 +86,7 @@ codegen-units = 1
 
 ## TypeScript 子包
 
-全部位于 `packages/`，版本与主库保持一致（当前 `1.1.10`），构建与发布顺序固定为 `types -> worker -> react -> vue -> svelte -> solid`（框架包复用 `@bsg-export/worker`）：
+全部位于 `packages/`，版本与主库保持一致（当前 `1.1.11`），构建与发布顺序固定为 `types -> worker -> react -> vue -> svelte -> solid`（框架包复用 `@bsg-export/worker`）：
 
 | 包名 | 说明 |
 | ---- | ---- |
@@ -101,10 +101,9 @@ codegen-units = 1
 
 1. `Cargo.toml` 与 `Cargo.lock` 版本（`cargo set-version --bump`）
 2. `README.md` 中的 `version-` 徽章与 `belobog-stellar-grid@<version>` CDN 链接
-3. `examples/cdn-export.html` 中的 `belobog-stellar-grid@<version>` CDN 链接
-4. 6 个 `packages/*/package.json` 的 `version`
-5. 5 个子包（`worker` / `react` / `vue` / `svelte` / `solid`）的 `peerDependencies["belobog-stellar-grid"]` 为 `">=<new>"`
-6. `CHANGELOG.md`：`## [Unreleased]` 下插入 `## [新版本] - 日期`
+3. `examples/cdn-export.html` 与 `examples/README.md` 中的 `belobog-stellar-grid@<version>` CDN 链接
+4. 6 个 `packages/*/package.json` 的 `version`（5 个子包的 `peerDependencies["belobog-stellar-grid"]` 保持最低兼容基线 `>=1.1.10`，不随补丁版本改写以避免触发 `pnpm-lock.yaml` 冲突）
+5. `CHANGELOG.md`：`## [Unreleased]` 下插入 `## [新版本] - 日期`
 
 `ci-release` 取消发布或无 TTY（且未设 `CI=true`）时会完整回滚以上全部文件。
 

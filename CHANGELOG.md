@@ -9,6 +9,10 @@
 
 ## [Unreleased]
 
+---
+
+## [1.1.11] - 2026-12-26
+
 ### 修复 (Fixed)
 
 - 🐛 修复 DOM 导出开启 `excludeHidden` 时隐藏行含 `rowspan > 1` 丢失跨行占位及可见单元格跨隐藏列导致 `colspan` / `MergeRange` 错位的问题，并修正外部 `tbodyId` 与内部 `<tfoot>` 的三段导出顺序；分批导出每次让出事件循环后核对实时行数并拦截空表下载
