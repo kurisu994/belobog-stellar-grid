@@ -9,10 +9,32 @@
 
 ## [Unreleased]
 
+### 修复 (Fixed)
+
+- 🐛 修复 DOM 导出开启 `excludeHidden` 时隐藏行含 `rowspan > 1` 丢失跨行占位及可见单元格跨隐藏列导致 `colspan` / `MergeRange` 错位的问题，并修正外部 `tbodyId` 与内部 `<tfoot>` 的三段导出顺序；分批导出每次让出事件循环后核对实时行数并拦截空表下载
+- 🐛 加固纯数据导出 JS 输入边界：`parse_js_array_data` 增加 `MAX_DATA_CELLS` 累计上限与 `.min(4096)` 预分配钳制防止稀疏数组 panic；统一前置 `Array::is_array` 校验；严格校验 `Column.width`（`0..=255` 有限数）与负跨度；修复 `{ value: undefined, style }` 被格式化为调试字符串乱码；新增 `MergeOccupancy` 拦截/裁剪重叠合并；支持多级表头父列 `headerStyle`
+- 🐛 修复 XLSX 导出 `generate_xlsx_bytes` / `generate_xlsx_multi_bytes` 进度未补报至 100% 及空数据校验时机；颜色归一化支持 8 位 `#RRGGBBAA` 与 4 位 `#RGBA` 并过滤非法色值；CSV 注入转义补充前导换行及缩进后 `=+-@`（覆盖树形缩进公式）；文件名校验补齐 C1 控制符、Unicode Bidi 覆盖/隔离控制符、保留名基名空白及补扩展名后 255 字节上限，并在所有下载入口前置快速失败；`UrlGuard` 与 `schedule_url_revoke` 改用 `Closure::once_into_js` 并在 `setTimeout` 失败时同步释放
+- 🐛 封堵 Excel 预览多项安全预检绕过：移除 `!starts_with(b"PK")` 提前退出以拦截非 `PK` 前导字节 ZIP 绕过；ODS `content.xml` 增加行列重复展开累计上限；适配 `quick-xml 0.39` 的 `Event::GeneralRef` 与属性实体反转义；`sharedStrings` `uniqueCount` 解析失败 Fail-closed 并流式统计实际 `<si>` 数量；行号 `r` 兼容前导列字母；`parse_excel` 仅阻断实际目标表面积避免未选中超大表连坐，`get_sheet_list` 复用预检尺寸
+- 🐛 修复 Excel 预览跨边界合并与 JSON 坐标映射：扩展有效渲染边界容纳 `< start` 与尾部标题合并，按可见行列计数截断 `maxRows`/`maxCols`，`mergedCells` 统一投影为 0-based 紧凑可见网格并提升隐藏/裁剪起点为新主格
+- 🐛 修复 OOXML 样式与解析细节：空 `<dxf/>` 与自闭合 `<font/>`/`<fill/>`/`<left style="thin"/>`、`style="none"` 边框、dxf 真实主题色与 `tint`、非自闭合主题标签、`u="none"`/`b="0"`/`i="false"`、`font-family` 白名单净化、引号/方括号日期误判与 `[m]`/`[s]` 累计时长进位；`sheet_xml` 支持省略 `r` 属性的隐式 `(row, col)`、流式 `BoundedReader` 读取、忽略大小写 ZIP 路径及非有限行列尺寸过滤；修复 `.ods`/`.xlsb` `isXls` 标识、`.xls` 合并区域读取、`Data::Error` 文本输出、`cellXfs[0]` 基础样式与条件格式 `DateTime`/`String`/前导 `=` 比较
+- 🐛 修复 `@bsg-export/worker` 主线程下载文件名安全校验（完整对齐 Rust 规则与 255 字节上限）及 Transferable 子视图边界归一化；补充 `wasmUrl` 透传、`initPromise` 并发去重、`messageerror` 监听与失败状态重置，移除污染宿主类型的全局 `declare module`
+- 🐛 修复 React/Vue/Svelte/Solid 四大框架多处状态机与生命周期缺陷：组件卸载后严禁弹出 Worker 下载；导出加载态改用 `activeCount` 引用计数并透传 `strictProgressCallback`/样式/单次进度；修复预览异步代际竞态（`committedGeneration` + `ensureInit` 去重锁 + `loadUrl` `AbortController`）；修复 Svelte SSR 崩溃与组件导出遗漏、Solid `ExportButton` 首次挂载误报与信号死循环、四框架 `<ExportButton>` 默认 `type="button"` 及 Vue `ExportButton` 吞错 / `ExcelPreview` 兼容 `state` prop 与 `shallowRef`
+- 🐛 修复示例页交互与安全问题：`excel-preview.html` 默认隐藏不可见工作表并传递真实 `sheet.index` 与 `maxRows`/`trimEmpty`；`progress-export.html` 修复 XLSX 失败锁死按钮；`worker-export.html` 补齐错误回调与 URL 释放；清理示例页 `innerHTML` 动态文本拼接与 `style-export.html` 误导性 `numberFormat` 演示
+
 ### 优化 (Changed)
 
 - 🔧 支持显式按已有版本标签补发 npm：固定源码提交并保留全部验证门禁，已存在版本会跳过，默认手动检查不触发发布
 - 📝 项目许可证由 MIT OR Apache-2.0 变更为 MIT + NO CLAUDE License (MITNC-1.0)
+- ♻️ 完成 Rust 核心源码高内聚模块化拆分与测试分离：`core/mod.rs` + `options.rs`、`data_export/`、`table_extractor/`、`style/`、`excel_preflight/`、`excel_reader/`、`excel_style/`、`html_builder/` 全部按子职责拆分，所有生产源码文件控制在 582 行以内，内联单测统一抽离至独立 `tests.rs`
+- ⚡ `streaming_export.rs` 升级为二维数组/对象数组/显式 DFS 栈树形数据三模式真分块异步提取与编码，消除首帧同步反射阻塞；DOM 可见性检查优化为表/section 级上下文缓存，由 $O(\text{cells}\times\text{depth})$ 降至 $O(\text{cells})$；HTML 预览拼装改为零临时堆分配直写
+- ⬆️ `quick-xml` 从 `0.37` 升级至 `0.39` 对齐 `calamine 0.34`，彻底消除 `quick-xml` 双版本依赖；`parseExcelToHtml`/`parseExcelToJson` 的 `options` 参数改为 `Option<JsValue>`，生成 TS 可选参数 `options?: any | null`
+- ♻️ 四大框架子包统一复用 `@bsg-export/worker` 消除跨包重复协议与下载实现，补齐 `exportDataStreaming` 与样式类型重导出；`@bsg-export/types` 补齐 `ParsedSheet.isXls`、可选 `MergeCellValue.value` 与 `set_panic_hook`/`init` 声明；5 个子包 `peerDependencies["belobog-stellar-grid"]` 收紧为 `>=1.1.10`
+- 🔧 加固 `packages/scripts/prepare-publish.mjs`（入口产物存在性与 `dist/` 边界校验、`realpathSync` + 大小写不敏感 containment 检查、`@bsg-export/*` 内部依赖统一改写并剔除 `devDependencies`/`scripts`）、`justfile`（调整 6 子包构建发布顺序、`bump-core` 正则转义与同步校验、`ci-release` 全量回滚与非交互安全）及 GitHub Actions CI（新增 `main`/PR 日常门禁且严控发布隔离、最小权限、`wasm-opt -Oz` 与统一 2 MiB 阈值）
+- 🧪 清理 Rust 集成测试空壳用例并补齐原生/WASM 回归覆盖，全面消除 Playwright E2E 硬编码 `waitForTimeout` 并新增流式 CSV、Worker XLSX、进度条失败恢复、样式 `xl/styles.xml` 与 Excel 预览隐藏表端到端回归测试
+
+### 文档 (Documentation)
+
+- 📝 纠偏 `README.md`、`API.md`、`llms.txt`、`examples/README.md`、`AGENTS.md`、`.agent/rules/project-rules.md` 与 `memory-bank/` 共识层（修正 `export_table_to_csv_batch` 示例参数、`parseExcelToJson`/`PreviewOptions` 真实结构与默认值、`withBom` 默认值、`UrlGuard` + `schedule_url_revoke` 生命周期与 `justfile` 路径映射），删除过时 `wasm-bindgen.toml`、`.travis.yml`、`.appveyor.yml`
 
 ---
 

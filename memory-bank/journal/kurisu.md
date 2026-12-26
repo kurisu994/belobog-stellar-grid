@@ -96,3 +96,11 @@
 - `Cargo.toml` 改为 `license-file = "LICENSE"`（与 `license` 互斥，避免 Cargo SPDX 解析报错）；实测 `wasm-pack 0.14.0` 会自动复制 `pkg/LICENSE` 并在 `pkg/package.json` 生成 `"license": "SEE LICENSE IN LICENSE"`，但不会清理 `pkg/` 下旧的 `LICENSE_MIT` / `LICENSE_APACHE`，必须显式删除以防 npm 默认打包。
 - 六个 `@bsg-export/*` 子包 `package.json` 改为 `"license": "SEE LICENSE IN LICENSE"`；同步更新 `packages/scripts/prepare-publish.mjs` 与 `prepare-publish.test.mjs`，在发布暂存阶段校验并复制根 `LICENSE` 到各子包根目录，避免发布副本缺少所指向的许可文件。
 
+## 2026-12-26 全量审查修复、模块化拆分与全链路集成验收
+
+- 按四域（`infra-docs` / `packages-fe` / `export-core` / `excel-preview`）独占文件白名单并行推进修复、独立审查后逐批 `git cherry-pick` 零冲突合入本地 `main`（`81a61e1`、`e314f3a`、`a1b0e25`、`b75114f`、`b5a6588`），全链路门禁 100% 实测通过：`cargo fmt` + `cargo clippy --locked --all-targets -- -D warnings` 零警告、`cargo test --locked` 174/174、wasm32 全 11 测试目标编译通过、Node WASM 回归 37/37、`cargo tree -d` 确认 `quick-xml` 双版本消除、`just build` 产出 2,045,667 字节且 `parseExcelToHtml`/`parseExcelToJson` 已生效 `options?: any | null`、6 前端子包全量构建 + 83/83 回归测试通过、Playwright Chromium E2E 69/69 通过。
+- Rust 核心完成模块拆解与测试分离（32 个生产源码文件全部 ≤582 行，8 个 `tests.rs` 独立子模块），清理了不调用库函数的空壳测试。
+- 联调踩坑 1（Playwright 同步 `alert()` 死锁）：`e2e/tests/array-export.spec.ts` 中 `waitForEvent('dialog')` 后若先 `await button.click()` 再 `dialog.accept()`，同步 `alert()` 会阻塞 `click()` 导致 30s 超时；改为在 `click()` 前注册 `page.once('dialog', ...)` 立即 `accept()` 并等待 handler Promise 解决。
+- 联调踩坑 2（Playwright `0x0` 隐藏 checkbox 与 HTML reporter 挂起）：`examples/excel-preview.html` 的 `.switch input` 为 `width: 0; height: 0`，即使 `check({ force: true })` 也会报 `Element is outside of the viewport`，改点可见 `<label class="switch">` 并断言 `toBeChecked()` 后通过；另在非 CI 环境跑 Playwright 失败时 `reporter: 'html'` 默认启动端口 9323 常驻服务导致命令不退出，需传 `PLAYWRIGHT_HTML_OPEN=never` 或 `CI=true`。
+- 联调踩坑 3（本机 pnpm 12 `strictDepBuilds`）：本机 pnpm 12.30.1 在 `packages/vue` 执行 `pnpm install --frozen-lockfile` 时会因 `esbuild@0.25.12` 报 `ERR_PNPM_IGNORED_BUILDS` 并生成未跟踪 `packages/vue/pnpm-workspace.yaml`；验证时设 `pnpm_config_strict_dep_builds=false` 并清理该临时文件（CI 固定 pnpm 10 不受影响）。
+
